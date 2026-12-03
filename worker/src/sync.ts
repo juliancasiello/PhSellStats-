@@ -137,12 +137,15 @@ export async function autoPairEvents(db: D1Client): Promise<void> {
 		}
 	}
 
-	for (const cl of clusters) {
+	const updateStmts = clusters.map((cl) => {
 		const ph = cl.ids.map(() => "?").join(",");
-		await db.execute(`UPDATE events SET canonical_name = ? WHERE id IN (${ph})`, [
-			cl.canonicalName,
-			...cl.ids,
-		]);
+		return {
+			sql: `UPDATE events SET canonical_name = ? WHERE id IN (${ph})`,
+			params: [cl.canonicalName, ...cl.ids],
+		};
+	});
+	if (updateStmts.length > 0) {
+		await db.rawBatch(updateStmts);
 	}
 }
 
@@ -162,45 +165,66 @@ async function upsertSalesBatch(
 	platform: string,
 	items: NormalizedSale[],
 ): Promise<number> {
-	let newCount = 0;
-	for (const item of items) {
-		const existing = await db.query<{ id: number }>(
-			"SELECT id FROM sales WHERE platform = ? AND external_id = ?",
-			[platform, item.external_id],
-		);
+	if (items.length === 0) return 0;
 
-		await db.execute(
-			`INSERT INTO events (platform, external_id, name, event_date, is_demo)
-			 VALUES (?, ?, ?, ?, 0)
-			 ON CONFLICT(platform, external_id) DO UPDATE SET
-			   name = excluded.name,
-			   event_date = COALESCE(excluded.event_date, events.event_date)`,
-			[platform, item.event_external_id, item.event_name, item.event_date],
-		);
-		const evRow = await db.query<{ id: number }>(
-			"SELECT id FROM events WHERE platform = ? AND external_id = ?",
-			[platform, item.event_external_id],
-		);
-		const eventId = evRow[0]?.id ?? null;
-		const rawJson = JSON.stringify(item.raw);
+	const existingRows = await db.query<{ external_id: string }>(
+		"SELECT external_id FROM sales WHERE platform = ? AND is_demo = 0",
+		[platform],
+	);
+	const existingIds = new Set(existingRows.map((r) => r.external_id));
+	const newItems = items.filter((it) => !existingIds.has(it.external_id));
+	if (newItems.length === 0) return 0;
 
-		if (existing.length === 0) {
-			newCount++;
-			await db.execute(
-				`INSERT INTO sales (platform, external_id, event_id, event_name, sold_at, amount, items_count, status, is_demo, raw_json)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', 0, ?)`,
-				[platform, item.external_id, eventId, item.event_name, item.sold_at, item.amount, item.items_count, rawJson],
-			);
-		} else {
-			await db.execute(
-				`UPDATE sales SET event_id = ?, event_name = ?, sold_at = ?, amount = ?, items_count = ?, raw_json = ?, synced_at = datetime('now', '-3 hours')
-				 WHERE id = ?`,
-				[eventId, item.event_name, item.sold_at, item.amount, item.items_count, rawJson, existing[0].id],
-			);
+	// 1. Batch upsert unique events
+	const uniqueEvents = new Map<string, { extId: string; name: string; date: string | null }>();
+	for (const it of newItems) {
+		if (!uniqueEvents.has(it.event_external_id)) {
+			uniqueEvents.set(it.event_external_id, {
+				extId: it.event_external_id,
+				name: it.event_name,
+				date: it.event_date,
+			});
 		}
 	}
+	await db.rawBatch(
+		Array.from(uniqueEvents.values()).map((ev) => ({
+			sql: `INSERT INTO events (platform, external_id, name, event_date, is_demo)
+				  VALUES (?, ?, ?, ?, 0)
+				  ON CONFLICT(platform, external_id) DO UPDATE SET
+				    name = excluded.name,
+				    event_date = COALESCE(excluded.event_date, events.event_date)`,
+			params: [platform, ev.extId, ev.name, ev.date],
+		})),
+	);
+
+	// 2. Fetch event ID map in 1 query
+	const evRows = await db.query<{ id: number; external_id: string }>(
+		"SELECT id, external_id FROM events WHERE platform = ? AND is_demo = 0",
+		[platform],
+	);
+	const evIdMap = new Map(evRows.map((r) => [r.external_id, r.id]));
+
+	// 3. Batch insert all new sales
+	await db.rawBatch(
+		newItems.map((it) => ({
+			sql: `INSERT INTO sales (platform, external_id, event_id, event_name, sold_at, amount, items_count, status, is_demo, raw_json)
+				  VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', 0, ?)
+				  ON CONFLICT(platform, external_id) DO NOTHING`,
+			params: [
+				platform,
+				it.external_id,
+				evIdMap.get(it.event_external_id) ?? null,
+				it.event_name,
+				it.sold_at,
+				it.amount,
+				it.items_count,
+				JSON.stringify(it.raw),
+			],
+		})),
+	);
+
 	await autoPairEvents(db);
-	return newCount;
+	return newItems.length;
 }
 
 async function logSync(
@@ -432,32 +456,14 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 
 	const headers: Record<string, string> = {
 		"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+		Accept: "application/json",
 		...(cookieHeader ? { Cookie: cookieHeader } : {}),
 		...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
 		...(csrf ? { "x-csrf-token": csrf } : {}),
 	};
 
-	const pageRes = await fetch("https://photographer.lumepic.com/es/sales", { headers, redirect: "manual" });
-	if (pageRes.status === 401 || pageRes.status === 403 || (pageRes.status >= 300 && pageRes.status < 400)) {
-		const loc = pageRes.headers.get("location") || "";
-		if (pageRes.status === 401 || pageRes.status === 403 || /login|signin|ingresar|auth/i.test(loc)) {
-			if (allowRelogin) {
-				const credsRaw = await db.kvGet("creds:lumepic");
-				if (credsRaw) {
-					const creds = JSON.parse(credsRaw) as SavedCreds;
-					const relog = await loginLumepic(db, creds.email, creds.password, false);
-					if (relog.ok) return syncLumepic(db, false);
-				}
-			}
-			await db.kvSet("session_status:lumepic", "expired");
-			const msg = `Sesión de Lumepic expirada (HTTP ${pageRes.status}). Reconectá tu cuenta.`;
-			await logSync(db, "lumepic", "auth_required", 0, msg, Date.now() - t0);
-			return { platform: "lumepic", status: "auth_required", message: msg };
-		}
-	}
-
-	const html = await pageRes.text();
-	if (/type=["']password["']/i.test(html)) {
+	const listRes = await fetch("https://photographer.lumepic.com/api/sales?pagination[limit]=50&pagination[skip]=0", { headers });
+	if (listRes.status === 401 || listRes.status === 403) {
 		if (allowRelogin) {
 			const credsRaw = await db.kvGet("creds:lumepic");
 			if (credsRaw) {
@@ -467,105 +473,126 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 			}
 		}
 		await db.kvSet("session_status:lumepic", "expired");
-		const msg = "Sesión de Lumepic expirada. Reconectá tu cuenta.";
+		const msg = `Sesión de Lumepic expirada (HTTP ${listRes.status}). Reconectá tu cuenta.`;
 		await logSync(db, "lumepic", "auth_required", 0, msg, Date.now() - t0);
 		return { platform: "lumepic", status: "auth_required", message: msg };
 	}
+	if (!listRes.ok) {
+		const msg = `Error HTTP ${listRes.status} al consultar Lumepic.`;
+		await logSync(db, "lumepic", "error", 0, msg, Date.now() - t0);
+		return { platform: "lumepic", status: "error", message: msg };
+	}
 
-	const uuids = Array.from(new Set(html.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || []));
+	const firstData = (await listRes.json()) as { items?: Array<Record<string, unknown>>; count?: number };
+	const allSummaries = [...(firstData.items || [])];
+	const totalRemote = Number(firstData.count || allSummaries.length);
+
+	const existingRows = await db.query<{ external_id: string }>(
+		"SELECT external_id FROM sales WHERE platform = 'lumepic' AND is_demo = 0",
+	);
+	const existingIds = new Set(existingRows.map((r) => r.external_id));
+
+	// Paginate older Lumepic pages only if local DB is behind remote count
+	if (existingIds.size < totalRemote && allSummaries.length < totalRemote) {
+		for (let skip = 50; skip < Math.min(totalRemote, 300); skip += 50) {
+			const pr = await fetch(`https://photographer.lumepic.com/api/sales?pagination[limit]=50&pagination[skip]=${skip}`, { headers });
+			if (!pr.ok) break;
+			const pData = (await pr.json()) as { items?: Array<Record<string, unknown>> };
+			if (!pData.items || pData.items.length === 0) break;
+			allSummaries.push(...pData.items);
+		}
+	}
+
+	const newSummaries = allSummaries.filter((s) => s.id && !existingIds.has(String(s.id)));
 	const normalized: NormalizedSale[] = [];
-	for (const id of uuids.slice(0, 30)) {
-		const sr = await fetch(`https://photographer.lumepic.com/api/sales/${id}`, {
-			headers: { ...headers, Accept: "application/json" },
-		});
-		if (sr.status === 401 || sr.status === 403) {
-			if (allowRelogin) {
-				const credsRaw = await db.kvGet("creds:lumepic");
-				if (credsRaw) {
-					const creds = JSON.parse(credsRaw) as SavedCreds;
-					const relog = await loginLumepic(db, creds.email, creds.password, false);
-					if (relog.ok) return syncLumepic(db, false);
+
+	// Fetch details (/api/sales/<id>) in parallel batches of 8 ONLY for genuinely new sales (capped at 35 to stay under Workers 50-subrequest limit)
+	const toFetch = newSummaries.slice(0, 35);
+	for (let i = 0; i < toFetch.length; i += 8) {
+		const chunk = toFetch.slice(i, i + 8);
+		const details = await Promise.all(
+			chunk.map(async (summary) => {
+				try {
+					const sr = await fetch(`https://photographer.lumepic.com/api/sales/${summary.id}`, { headers });
+					if (!sr.ok) return { summary, detail: null };
+					return { summary, detail: (await sr.json()) as Record<string, unknown> };
+				} catch {
+					return { summary, detail: null };
+				}
+			}),
+		);
+
+		for (const { summary, detail } of details) {
+			const item = detail || summary;
+			const lineItems = Array.isArray(item.lineItems) ? (item.lineItems as Array<Record<string, unknown>>) : [];
+			const myLineIds = new Set<string>();
+			let myGross = 0;
+			let itemsCount = 0;
+			let eventName = "Lumepic Venta";
+			let eventExt = "lumepic_general";
+			let eventDate: string | null = null;
+
+			for (const li of lineItems) {
+				if (li.id) myLineIds.add(String(li.id));
+				myGross += Number(li.totalPrice ?? li.subtotalPrice ?? 0);
+				const meta = (li.metadata as Record<string, unknown>) || {};
+				itemsCount += Math.max(Number(meta.quantityInPackage ?? li.quantity ?? 1), 1);
+				const album = (li.album as Record<string, unknown>) || {};
+				if (album.description || album.name || album.title) {
+					eventName = String(album.description || album.name || album.title).trim();
+					eventExt = String(album.id || eventName);
+					if (album.takenDate) eventDate = toArgentinaIso(String(album.takenDate)).slice(0, 10);
 				}
 			}
-			await db.kvSet("session_status:lumepic", "expired");
-			const msg = `Sesión de Lumepic expirada (HTTP ${sr.status}). Reconectá tu cuenta.`;
-			await logSync(db, "lumepic", "auth_required", 0, msg, Date.now() - t0);
-			return { platform: "lumepic", status: "auth_required", message: msg };
-		}
-		if (!sr.ok) continue;
-		const item = (await sr.json()) as Record<string, unknown>;
-		if (!item.id || !item.createdAt) continue;
 
-		const lineItems = Array.isArray(item.lineItems) ? (item.lineItems as Array<Record<string, unknown>>) : [];
-		const myLineIds = new Set<string>();
-		let myGross = 0;
-		let itemsCount = 0;
-		let eventName = "Lumepic Venta";
-		let eventExt = "lumepic_general";
-		let eventDate: string | null = null;
-
-		for (const li of lineItems) {
-			if (li.id) myLineIds.add(String(li.id));
-			myGross += Number(li.totalPrice ?? li.subtotalPrice ?? 0);
-			const meta = (li.metadata as Record<string, unknown>) || {};
-			itemsCount += Math.max(Number(meta.quantityInPackage ?? li.quantity ?? 1), 1);
-			const album = (li.album as Record<string, unknown>) || {};
-			if (album.description || album.name || album.title) {
-				eventName = String(album.description || album.name || album.title).trim();
-				eventExt = String(album.id || eventName);
-				if (album.takenDate) eventDate = toArgentinaIso(String(album.takenDate)).slice(0, 10);
+			// Prefer official net totalEarnings / sellerRevenue from list summary, fallback to gross - fees
+			let netAmount = Number(summary.totalEarnings ?? summary.sellerRevenue ?? 0);
+			if (netAmount <= 0) {
+				if (myGross <= 0) myGross = Number(item.totalPrice ?? item.value ?? 0);
+				let feesArs = 0;
+				for (const pay of (item.payments as Array<Record<string, unknown>>) || []) {
+					const rate = Number(pay.officialExchangeRate || 0);
+					for (const fee of (pay.fees as Array<Record<string, unknown>>) || []) {
+						const feeLi = fee.lineItemId ? String(fee.lineItemId) : "";
+						if (myLineIds.size > 0 && feeLi && !myLineIds.has(feeLi)) continue;
+						const fAmt = Number(fee.amount || 0);
+						const fCur = String(fee.currency || "").toLowerCase();
+						if (fCur === "usd" && rate > 0) feesArs += fAmt / rate;
+						else if (fCur === "ars") feesArs += fAmt;
+					}
+				}
+				netAmount = Math.max(myGross - feesArs, 0);
 			}
-		}
-		if (myGross <= 0) myGross = Number(item.totalPrice ?? item.value ?? 0);
 
-		let feesArs = 0;
-		for (const pay of (item.payments as Array<Record<string, unknown>>) || []) {
-			const rate = Number(pay.officialExchangeRate || 0);
-			for (const fee of (pay.fees as Array<Record<string, unknown>>) || []) {
-				const feeLi = fee.lineItemId ? String(fee.lineItemId) : "";
-				if (myLineIds.size > 0 && feeLi && !myLineIds.has(feeLi)) continue;
-				const fAmt = Number(fee.amount || 0);
-				const fCur = String(fee.currency || "").toLowerCase();
-				if (fCur === "usd" && rate > 0) feesArs += fAmt / rate;
-				else if (fCur === "ars") feesArs += fAmt;
-			}
+			normalized.push({
+				external_id: String(summary.id),
+				event_external_id: eventExt,
+				event_name: eventName,
+				event_date: eventDate,
+				sold_at: toArgentinaIso(String(summary.createdAt || item.createdAt || "")),
+				amount: Math.round(netAmount * 100) / 100,
+				items_count: Math.max(itemsCount, 1),
+				raw: item,
+			});
 		}
-
-		normalized.push({
-			external_id: String(item.id),
-			event_external_id: eventExt,
-			event_name: eventName,
-			event_date: eventDate,
-			sold_at: toArgentinaIso(String(item.createdAt)),
-			amount: Math.round(Math.max(myGross - feesArs, 0) * 100) / 100,
-			items_count: Math.max(itemsCount, 1),
-			raw: item,
-		});
 	}
 
 	const newCount = normalized.length > 0 ? await upsertSalesBatch(db, "lumepic", normalized) : 0;
 	await db.kvSet("session_status:lumepic", "valid");
-	const msg = `Sincronizadas ${normalized.length} ventas (${newCount} nuevas).`;
+	const msg = `Revisadas ${allSummaries.length}/${totalRemote} ventas (${newCount} nuevas).`;
 	await logSync(db, "lumepic", "success", newCount, msg, Date.now() - t0);
-	return { platform: "lumepic", status: "success", total_fetched: normalized.length, new_sales: newCount };
+	return { platform: "lumepic", status: "success", total_fetched: allSummaries.length, total_remote: totalRemote, new_sales: newCount };
 }
 
 export async function syncAllPlatforms(db: D1Client, target?: string | null): Promise<Array<Record<string, unknown>>> {
-	const results: Array<Record<string, unknown>> = [];
+	const tasks: Array<Promise<Record<string, unknown>>> = [];
 	if (!target || target === "lumepic") {
-		try {
-			results.push(await syncLumepic(db));
-		} catch (err) {
-			results.push({ platform: "lumepic", status: "error", message: String(err) });
-		}
+		tasks.push(syncLumepic(db).catch((err) => ({ platform: "lumepic", status: "error", message: String(err) })));
 	}
 	if (!target || target === "momentia") {
-		try {
-			results.push(await syncMomentia(db));
-		} catch (err) {
-			results.push({ platform: "momentia", status: "error", message: String(err) });
-		}
+		tasks.push(syncMomentia(db).catch((err) => ({ platform: "momentia", status: "error", message: String(err) })));
 	}
+	const results = await Promise.all(tasks);
 
 	const anyNew = results.some((r) => Number(r.new_sales || 0) > 0);
 	const cutoff = toArgentinaIso(new Date(Date.now() - 3 * 3600 * 1000).toISOString());
