@@ -332,7 +332,7 @@ export default {
 					? await loginMomentia(db, body.email, body.password, true)
 					: { ok: false, message: "Plataforma inválida." };
 			if (!res.ok) {
-				return Response.json({ detail: res.message }, { status: 401 });
+				return Response.json({ detail: res.message }, { status: 400 });
 			}
 			return Response.json({ ok: true, platform: plat, connected: true, message: res.message });
 		}

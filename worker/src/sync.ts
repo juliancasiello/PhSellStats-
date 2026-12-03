@@ -266,7 +266,10 @@ export async function loginLumepic(
 	});
 	const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 	if (!res.ok) {
-		const detail = String(body.message || body.error || `HTTP ${res.status}`);
+		const errObj = body.error as Record<string, unknown> | string | undefined;
+		const detail =
+			(typeof errObj === "object" && errObj ? String(errObj.code || errObj.message || "") : "") ||
+			String(body.message || `HTTP ${res.status}`);
 		return { ok: false, message: `Error al iniciar sesión en Lumepic: ${detail}` };
 	}
 	const token = String(body.accessToken || body.access_token || body.token || "");

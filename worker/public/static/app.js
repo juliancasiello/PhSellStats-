@@ -53,7 +53,7 @@ async function apiFetch(url, options = {}) {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });
-  if (res.status === 401) {
+  if (res.status === 401 && !url.startsWith('/api/connect/')) {
     window.location.href = '/login';
     throw new Error('No autenticado');
   }
