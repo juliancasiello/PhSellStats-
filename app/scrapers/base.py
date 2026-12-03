@@ -65,11 +65,19 @@ class BasePlatformScraper(ABC):
         except Exception:
             pass
 
-    def _persist_session_to_db(self) -> None:
+    def _persist_session_to_db(self, status: str = "valid") -> None:
         try:
             if self.state_path.exists() and self.state_path.stat().st_size > 10:
                 from app.database import kv_set
                 kv_set(f"session:{self.platform_name}", self.state_path.read_text(encoding="utf-8"))
+                kv_set(f"session_status:{self.platform_name}", status)
+        except Exception:
+            pass
+
+    def mark_session_expired(self) -> None:
+        try:
+            from app.database import kv_set
+            kv_set(f"session_status:{self.platform_name}", "expired")
         except Exception:
             pass
 
@@ -154,6 +162,7 @@ class BasePlatformScraper(ABC):
             )
 
         json_payloads: list[dict[str, Any]] = []
+        auth_failed_urls: list[str] = []
         brave_exe = _find_brave_executable()
 
         async with async_playwright() as p:
@@ -182,6 +191,8 @@ class BasePlatformScraper(ABC):
 
             async def on_response(res: Response) -> None:
                 try:
+                    if res.status in (401, 403) and "/api/" in res.url.lower():
+                        auth_failed_urls.append(f"{res.status} {res.url}")
                     ct = res.headers.get("content-type", "")
                     if "application/json" in ct and res.status == 200:
                         data = await res.json()
@@ -195,8 +206,14 @@ class BasePlatformScraper(ABC):
             await page.goto(self.dashboard_url, wait_until="networkidle", timeout=35000)
             await asyncio.sleep(random.uniform(1.2, 2.5))
             current_url = page.url.lower()
-            if any(tok in current_url for tok in ("login", "signin", "iniciar-sesion", "auth")):
+            has_pw_input = False
+            try:
+                has_pw_input = await page.locator("input[type='password']").count() > 0
+            except Exception:
+                pass
+            if has_pw_input or any(tok in current_url for tok in ("login", "signin", "iniciar-sesion", "ingresar", "entrar", "auth")):
                 await browser.close()
+                self.mark_session_expired()
                 raise AuthRequiredError(
                     f"La sesión de {self.platform_name} expiró (redirigido a {page.url}). Volvé a conectar tu cuenta."
                 )
@@ -210,9 +227,20 @@ class BasePlatformScraper(ABC):
             # Allow subclass to navigate to specific sales tabs or extract DOM tables
             dom_rows = await self.extract_from_page(page, json_payloads)
 
+            critical_auth_fails = [
+                u for u in auth_failed_urls
+                if any(k in u.lower() for k in ("/api/auth/me", "/api/photographer/sales", "/api/sales"))
+            ]
+            if critical_auth_fails:
+                await browser.close()
+                self.mark_session_expired()
+                raise AuthRequiredError(
+                    f"La sesión de {self.platform_name} expiró ({critical_auth_fails[0]}). Volvé a conectar tu cuenta."
+                )
+
             # Refresh saved storage state (keeps cookies fresh)
             await context.storage_state(path=str(self.state_path))
-            self._persist_session_to_db()
+            self._persist_session_to_db("valid")
             await browser.close()
 
         # Save latest captured API structure for debugging/inspection

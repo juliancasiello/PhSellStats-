@@ -86,6 +86,14 @@
   </header>
 
   <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <!-- Expired Session Banner -->
+    <div id="expiredBanner" class="hidden rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div id="expiredBannerText" class="text-sm text-rose-200"></div>
+      <button onclick="document.getElementById('settingsModal').classList.remove('hidden')" class="text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 rounded-lg cursor-pointer">
+        Revisar / Importar sesión
+      </button>
+    </div>
+
     <!-- Connection Banner (if neither connected) -->
     <div id="connectBanner" class="hidden rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="text-sm text-indigo-200">
@@ -256,7 +264,12 @@
           <p class="text-xs text-slate-400">Se abrirá una ventana de Brave para que inicies sesión y guardemos tus cookies localmente.</p>
           <div class="flex gap-2">
             <button id="btnConnectLumepic" onclick="connectPlatform('lumepic')" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium py-1.5 rounded-lg cursor-pointer">Conectar cuenta</button>
+            <button onclick="toggleImportBox('lumepic')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Importar JSON</button>
             <button onclick="disconnectPlatform('lumepic')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Desconectar</button>
+          </div>
+          <div id="importBoxLumepic" class="hidden space-y-2 pt-1">
+            <textarea id="importJsonLumepic" rows="3" placeholder="Pegá acá el contenido de data/sessions/lumepic_state.json..." class="w-full bg-cardbg border border-borderdark rounded-lg p-2 text-[11px] text-slate-200"></textarea>
+            <button onclick="importSession('lumepic')" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white text-xs py-1 rounded-lg cursor-pointer">Guardar sesión Lumepic</button>
           </div>
         </div>
 
@@ -268,7 +281,12 @@
           <p class="text-xs text-slate-400">Se abrirá una ventana de Brave para que inicies sesión y guardemos tus cookies localmente.</p>
           <div class="flex gap-2">
             <button id="btnConnectMomentia" onclick="connectPlatform('momentia')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium py-1.5 rounded-lg cursor-pointer">Conectar cuenta</button>
+            <button onclick="toggleImportBox('momentia')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Importar JSON</button>
             <button onclick="disconnectPlatform('momentia')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Desconectar</button>
+          </div>
+          <div id="importBoxMomentia" class="hidden space-y-2 pt-1">
+            <textarea id="importJsonMomentia" rows="3" placeholder="Pegá acá el contenido de data/sessions/momentia_state.json..." class="w-full bg-cardbg border border-borderdark rounded-lg p-2 text-[11px] text-slate-200"></textarea>
+            <button onclick="importSession('momentia')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs py-1 rounded-lg cursor-pointer">Guardar sesión Momentia</button>
           </div>
         </div>
       </div>

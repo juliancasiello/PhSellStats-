@@ -6,3 +6,6 @@ venv/
 data/
 *.db
 *.sqlite3
+worker/node_modules/
+worker/.cloudflare/
+worker/.secrets.json

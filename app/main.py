@@ -340,9 +340,13 @@ async def api_read_all_alerts():
 
 @app.get("/api/sync/status")
 async def api_sync_status():
+    from app.database import kv_get
+
     cfg = load_config()
     lume_connected = get_scraper("lumepic").has_session()
     mom_connected = get_scraper("momentia").has_session()
+    lume_health = (kv_get("session_status:lumepic") or ("valid" if lume_connected else "disconnected")) if lume_connected else "disconnected"
+    mom_health = (kv_get("session_status:momentia") or ("valid" if mom_connected else "disconnected")) if mom_connected else "disconnected"
     with get_conn() as conn:
         logs = conn.execute(
             "SELECT * FROM sync_logs ORDER BY id DESC LIMIT 12"
@@ -353,6 +357,10 @@ async def api_sync_status():
         "sessions": {
             "lumepic": lume_connected,
             "momentia": mom_connected,
+        },
+        "session_health": {
+            "lumepic": lume_health,
+            "momentia": mom_health,
         },
         "logs": [dict(r) for r in logs],
     }
@@ -386,6 +394,32 @@ async def api_connect_platform(platform: str):
         "started": True,
         "message": f"Abriendo navegador para iniciar sesión en {platform.capitalize()}. Cuando veas tu tablero, cerrá esa ventana para guardar la sesión.",
     }
+
+
+class SessionImportPayload(BaseModel):
+    state_json: str
+
+
+@app.post("/api/session/import/{platform}")
+async def api_import_session(platform: str, payload: SessionImportPayload):
+    import json
+    from app.database import kv_set
+
+    if platform not in ("lumepic", "momentia"):
+        raise HTTPException(status_code=400, detail="Plataforma inválida.")
+    try:
+        parsed = json.loads(payload.state_json)
+        if not isinstance(parsed, dict) or ("cookies" not in parsed and "origins" not in parsed):
+            raise ValueError("Formato de storage_state inválido")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"JSON inválido: {exc}")
+
+    scraper = get_scraper(platform)
+    scraper.state_path.parent.mkdir(parents=True, exist_ok=True)
+    scraper.state_path.write_text(json.dumps(parsed, ensure_ascii=False), encoding="utf-8")
+    kv_set(f"session:{platform}", json.dumps(parsed, ensure_ascii=False))
+    kv_set(f"session_status:{platform}", "valid")
+    return {"ok": True, "platform": platform, "message": f"Sesión de {platform.capitalize()} importada correctamente."}
 
 
 @app.post("/api/disconnect/{platform}")

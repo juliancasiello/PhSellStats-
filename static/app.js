@@ -495,9 +495,12 @@ async function loadSyncStatus() {
     pill.textContent = `Auto: ${modeLabel} · Próx: ${nextTime}`;
   }
 
-  const setBadge = (elId, connected) => {
+  const setBadge = (elId, health, connected) => {
     const el = document.getElementById(elId);
-    if (connected) {
+    if (health === 'expired') {
+      el.textContent = 'Sesión expirada';
+      el.className = 'text-xs px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40';
+    } else if (connected) {
       el.textContent = 'Conectado';
       el.className = 'text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
     } else {
@@ -505,12 +508,27 @@ async function loadSyncStatus() {
       el.className = 'text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400';
     }
   };
-  setBadge('statusLumepic', data.sessions.lumepic);
-  setBadge('statusMomentia', data.sessions.momentia);
+  const health = data.session_health || {};
+  setBadge('statusLumepic', health.lumepic, data.sessions.lumepic);
+  setBadge('statusMomentia', health.momentia, data.sessions.momentia);
   const btnLume = document.getElementById('btnConnectLumepic');
   const btnMom = document.getElementById('btnConnectMomentia');
   if (btnLume) btnLume.textContent = data.sessions.lumepic ? 'Reconectar' : 'Conectar cuenta';
   if (btnMom) btnMom.textContent = data.sessions.momentia ? 'Reconectar' : 'Conectar cuenta';
+
+  const expiredPlats = [];
+  if (health.lumepic === 'expired') expiredPlats.push('Lumepic');
+  if (health.momentia === 'expired') expiredPlats.push('Momentia');
+  const expBanner = document.getElementById('expiredBanner');
+  const expText = document.getElementById('expiredBannerText');
+  if (expBanner && expText) {
+    if (expiredPlats.length > 0) {
+      expText.innerHTML = `<span class="font-semibold">Sesión expirada en ${expiredPlats.join(' y ')}:</span> ejecutá <code>conectar_cuentas.bat</code> en tu PC o importá el JSON de sesión para reanudar la sincronización.`;
+      expBanner.classList.remove('hidden');
+    } else {
+      expBanner.classList.add('hidden');
+    }
+  }
 
   const banner = document.getElementById('connectBanner');
   if (!data.sessions.lumepic && !data.sessions.momentia) {
@@ -582,6 +600,31 @@ async function connectPlatform(platform) {
 async function disconnectPlatform(platform) {
   await apiFetch(`/api/disconnect/${platform}`, { method: 'POST' });
   await loadSyncStatus();
+}
+
+function toggleImportBox(platform) {
+  const id = platform === 'lumepic' ? 'importBoxLumepic' : 'importBoxMomentia';
+  document.getElementById(id)?.classList.toggle('hidden');
+}
+
+async function importSession(platform) {
+  const inputId = platform === 'lumepic' ? 'importJsonLumepic' : 'importJsonMomentia';
+  const raw = document.getElementById(inputId)?.value?.trim();
+  if (!raw) {
+    showModalStatus('Pegá el contenido JSON antes de guardar.', 'error');
+    return;
+  }
+  try {
+    const res = await apiFetch(`/api/session/import/${platform}`, {
+      method: 'POST',
+      body: JSON.stringify({ state_json: raw }),
+    });
+    showModalStatus(res.message, 'success');
+    toggleImportBox(platform);
+    await loadSyncStatus();
+  } catch (err) {
+    showModalStatus(`Error al importar ${platform}: ${err.message}`, 'error');
+  }
 }
 
 // Event listeners
