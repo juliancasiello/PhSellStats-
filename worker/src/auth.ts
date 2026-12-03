@@ -1,4 +1,4 @@
-import type { Env } from "./turso.ts";
+import type { Env } from "./db.ts";
 
 export const SESSION_COOKIE_NAME = "phsellstats_session";
 const MAX_ATTEMPTS = 5;
@@ -10,7 +10,7 @@ function getPin(env: Env): string {
 }
 
 function getSecret(env: Env): string {
-	return `phsell_${getPin(env)}_${(env.TURSO_AUTH_TOKEN || "").slice(0, 16)}`;
+	return `phsellstats_cf_v1_${getPin(env)}`;
 }
 
 async function hmacSign(secret: string, payload: string): Promise<string> {

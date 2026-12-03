@@ -12,8 +12,10 @@ export default defineConfig({
 		triggers: [triggers.scheduled({ schedule: "*/10 * * * *" })],
 		env: {
 			ASSETS: bindings.assets("./public"),
-			TURSO_DATABASE_URL: bindings.secret(),
-			TURSO_AUTH_TOKEN: bindings.secret(),
+			DB: bindings.d1({
+				id: "c2f2a631-ab50-4247-92ed-e9223bb174b4",
+				name: "phsellstats-db",
+			}),
 			APP_PIN: bindings.secret(),
 		},
 	},

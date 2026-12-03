@@ -97,14 +97,11 @@
     <!-- Connection Banner (if neither connected) -->
     <div id="connectBanner" class="hidden rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="text-sm text-indigo-200">
-        <span class="font-semibold">Tip:</span> Todavía no conectaste tus cuentas reales de Lumepic o Momentia. Podés explorar con los datos demo o iniciar sesión desde <span class="font-semibold">Cuentas y Config</span>.
+        <span class="font-semibold">Bienvenido:</span> Todavía no conectaste tus cuentas de Lumepic o Momentia. Iniciá sesión desde <span class="font-semibold">Cuentas y Config</span> para empezar a sincronizar tus ventas.
       </div>
       <div class="flex items-center gap-2">
         <button id="btnBannerConfig" class="text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-lg cursor-pointer">
           Conectar cuentas
-        </button>
-        <button id="btnClearDemoQuick" class="hidden text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer">
-          Limpiar datos demo
         </button>
       </div>
     </div>
@@ -261,16 +258,14 @@
             <span class="font-semibold text-indigo-400">Lumepic</span>
             <span id="statusLumepic" class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">Desconectado</span>
           </div>
-          <p class="text-xs text-slate-400">Se abrirá una ventana de Brave para que inicies sesión y guardemos tus cookies localmente.</p>
-          <div class="flex gap-2">
-            <button id="btnConnectLumepic" onclick="connectPlatform('lumepic')" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium py-1.5 rounded-lg cursor-pointer">Conectar cuenta</button>
-            <button onclick="toggleImportBox('lumepic')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Importar JSON</button>
-            <button onclick="disconnectPlatform('lumepic')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Desconectar</button>
-          </div>
-          <div id="importBoxLumepic" class="hidden space-y-2 pt-1">
-            <textarea id="importJsonLumepic" rows="3" placeholder="Pegá acá el contenido de data/sessions/lumepic_state.json..." class="w-full bg-cardbg border border-borderdark rounded-lg p-2 text-[11px] text-slate-200"></textarea>
-            <button onclick="importSession('lumepic')" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white text-xs py-1 rounded-lg cursor-pointer">Guardar sesión Lumepic</button>
-          </div>
+          <form onsubmit="connectWithCredentials(event, 'lumepic')" class="space-y-2 text-xs">
+            <input id="emailLumepic" type="email" placeholder="Email de Lumepic" required class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+            <input id="passLumepic" type="password" placeholder="Contraseña de Lumepic" required class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+            <div class="flex gap-2">
+              <button id="btnConnectLumepic" type="submit" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium py-1.5 rounded-lg cursor-pointer">Conectar</button>
+              <button type="button" onclick="disconnectPlatform('lumepic')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Desconectar</button>
+            </div>
+          </form>
         </div>
 
         <div class="p-4 rounded-xl bg-slatebg border border-borderdark space-y-3">
@@ -278,16 +273,14 @@
             <span class="font-semibold text-emerald-400">Momentia</span>
             <span id="statusMomentia" class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">Desconectado</span>
           </div>
-          <p class="text-xs text-slate-400">Se abrirá una ventana de Brave para que inicies sesión y guardemos tus cookies localmente.</p>
-          <div class="flex gap-2">
-            <button id="btnConnectMomentia" onclick="connectPlatform('momentia')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium py-1.5 rounded-lg cursor-pointer">Conectar cuenta</button>
-            <button onclick="toggleImportBox('momentia')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Importar JSON</button>
-            <button onclick="disconnectPlatform('momentia')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Desconectar</button>
-          </div>
-          <div id="importBoxMomentia" class="hidden space-y-2 pt-1">
-            <textarea id="importJsonMomentia" rows="3" placeholder="Pegá acá el contenido de data/sessions/momentia_state.json..." class="w-full bg-cardbg border border-borderdark rounded-lg p-2 text-[11px] text-slate-200"></textarea>
-            <button onclick="importSession('momentia')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs py-1 rounded-lg cursor-pointer">Guardar sesión Momentia</button>
-          </div>
+          <form onsubmit="connectWithCredentials(event, 'momentia')" class="space-y-2 text-xs">
+            <input id="emailMomentia" type="email" placeholder="Email de Momentia" required class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+            <input id="passMomentia" type="password" placeholder="Contraseña de Momentia" required class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+            <div class="flex gap-2">
+              <button id="btnConnectMomentia" type="submit" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium py-1.5 rounded-lg cursor-pointer">Conectar</button>
+              <button type="button" onclick="disconnectPlatform('momentia')" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">Desconectar</button>
+            </div>
+          </form>
         </div>
       </div>
 

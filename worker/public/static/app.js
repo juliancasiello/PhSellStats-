@@ -126,11 +126,11 @@ async function loadSummary() {
   const demoBadge = document.getElementById('demoBadge');
   const clearQuick = document.getElementById('btnClearDemoQuick');
   if (data.has_demo_data) {
-    demoBadge.classList.remove('hidden');
-    clearQuick.classList.remove('hidden');
+    demoBadge?.classList.remove('hidden');
+    clearQuick?.classList.remove('hidden');
   } else {
-    demoBadge.classList.add('hidden');
-    clearQuick.classList.add('hidden');
+    demoBadge?.classList.add('hidden');
+    clearQuick?.classList.add('hidden');
   }
 }
 
@@ -523,7 +523,7 @@ async function loadSyncStatus() {
   const expText = document.getElementById('expiredBannerText');
   if (expBanner && expText) {
     if (expiredPlats.length > 0) {
-      expText.innerHTML = `<span class="font-semibold">Sesión expirada en ${expiredPlats.join(' y ')}:</span> ejecutá <code>conectar_cuentas.bat</code> en tu PC o importá el JSON de sesión para reanudar la sincronización.`;
+      expText.innerHTML = `<span class="font-semibold">Sesión expirada en ${expiredPlats.join(' y ')}:</span> reconectá tu cuenta desde <span class="font-semibold">Cuentas y Config</span> para reanudar la sincronización.`;
       expBanner.classList.remove('hidden');
     } else {
       expBanner.classList.add('hidden');
@@ -569,29 +569,21 @@ function showModalStatus(message, type = 'info') {
   el.classList.remove('hidden');
 }
 
-async function connectPlatform(platform) {
-  showModalStatus(
-    `Abriendo Brave para iniciar sesión en ${platform.toUpperCase()}... Iniciá sesión ahí y, cuando veas tu tablero, cerrá esa ventana para guardar la sesión.`,
-    'info'
-  );
+async function connectWithCredentials(e, platform) {
+  e.preventDefault();
+  const isLume = platform === 'lumepic';
+  const email = document.getElementById(isLume ? 'emailLumepic' : 'emailMomentia')?.value?.trim();
+  const password = document.getElementById(isLume ? 'passLumepic' : 'passMomentia')?.value;
+  showModalStatus(`Iniciando sesión en ${platform.toUpperCase()}...`, 'info');
   try {
-    const res = await apiFetch(`/api/connect/${platform}`, { method: 'POST' });
-    showModalStatus(res.message, 'info');
-    // Poll session status every 3s for up to 3 minutes
-    let attempts = 0;
-    const poller = setInterval(async () => {
-      attempts += 1;
-      try {
-        const status = await apiFetch('/api/sync/status');
-        if (status.sessions && status.sessions[platform]) {
-          clearInterval(poller);
-          showModalStatus(`¡${platform.toUpperCase()} conectado correctamente!`, 'success');
-          await loadSyncStatus();
-        } else if (attempts >= 60) {
-          clearInterval(poller);
-        }
-      } catch (_) {}
-    }, 3000);
+    const res = await apiFetch(`/api/connect/${platform}`, {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    showModalStatus(res.message || `${platform} conectado.`, 'success');
+    await loadSyncStatus();
+    await apiFetch(`/api/sync/now?platform=${platform}`, { method: 'POST' });
+    await loadAll();
   } catch (err) {
     showModalStatus(`Error al conectar ${platform}: ${err.message}`, 'error');
   }
@@ -782,8 +774,8 @@ const clearDemoHandler = async () => {
   await apiFetch('/api/demo/clear', { method: 'POST' });
   await loadAll();
 };
-document.getElementById('btnClearDemo').addEventListener('click', clearDemoHandler);
-document.getElementById('btnClearDemoQuick').addEventListener('click', clearDemoHandler);
+document.getElementById('btnClearDemo')?.addEventListener('click', clearDemoHandler);
+document.getElementById('btnClearDemoQuick')?.addEventListener('click', clearDemoHandler);
 
 // Initial load & auto-refresh UI every 60s
 loadAll();

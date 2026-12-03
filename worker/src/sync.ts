@@ -1,8 +1,14 @@
-import { TursoClient } from "./turso.ts";
+import { D1Client } from "./db.ts";
 
 interface StorageState {
 	cookies?: Array<{ name: string; value: string; domain?: string }>;
 	origins?: Array<{ origin?: string; localStorage?: Array<{ name: string; value: string }> }>;
+	token?: string;
+}
+
+interface SavedCreds {
+	email: string;
+	password: string;
 }
 
 function buildCookieHeader(state: StorageState, domainFilter: string): string {
@@ -12,10 +18,28 @@ function buildCookieHeader(state: StorageState, domainFilter: string): string {
 		.join("; ");
 }
 
+function extractSetCookies(res: Response, domain: string): Array<{ name: string; value: string; domain: string }> {
+	const out: Array<{ name: string; value: string; domain: string }> = [];
+	const h = res.headers as unknown as { getSetCookie?: () => string[]; get(n: string): string | null };
+	const rawList = typeof h.getSetCookie === "function"
+		? h.getSetCookie()
+		: (h.get("set-cookie") ? [h.get("set-cookie")!] : []);
+	for (const raw of rawList) {
+		const first = raw.split(";")[0]?.trim();
+		if (!first || !first.includes("=")) continue;
+		const eq = first.indexOf("=");
+		out.push({
+			name: first.slice(0, eq).trim(),
+			value: first.slice(eq + 1).trim(),
+			domain,
+		});
+	}
+	return out;
+}
+
 function toArgentinaIso(isoStr: string | null | undefined): string {
 	const d = isoStr ? new Date(isoStr) : new Date();
 	const ms = Number.isNaN(d.getTime()) ? Date.now() : d.getTime();
-	// Argentina is permanently UTC-3 (no DST)
 	const ar = new Date(ms - 3 * 3600 * 1000);
 	return ar.toISOString().slice(0, 19);
 }
@@ -35,7 +59,7 @@ function normalizeTokens(name: string): Set<string> {
 	return new Set(filtered.length > 0 ? filtered : words);
 }
 
-export async function autoPairEvents(db: TursoClient): Promise<void> {
+export async function autoPairEvents(db: D1Client): Promise<void> {
 	const rows = await db.query<{
 		id: number;
 		platform: string;
@@ -134,7 +158,7 @@ interface NormalizedSale {
 }
 
 async function upsertSalesBatch(
-	db: TursoClient,
+	db: D1Client,
 	platform: string,
 	items: NormalizedSale[],
 ): Promise<number> {
@@ -180,7 +204,7 @@ async function upsertSalesBatch(
 }
 
 async function logSync(
-	db: TursoClient,
+	db: D1Client,
 	platform: string,
 	status: string,
 	newCount: number,
@@ -194,34 +218,118 @@ async function logSync(
 	);
 }
 
-async function syncMomentia(db: TursoClient): Promise<Record<string, unknown>> {
-	const t0 = Date.now();
-	const rawState = await db.kvGet("session:momentia");
-	if (!rawState) {
-		return { platform: "momentia", status: "auth_required", message: "Sin sesión guardada para Momentia." };
+export async function loginMomentia(
+	db: D1Client,
+	email: string,
+	password: string,
+	saveCreds = true,
+): Promise<{ ok: boolean; message: string }> {
+	const res = await fetch("https://moment-ia.shop/api/auth/login", {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Accept: "application/json",
+			"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+		},
+		body: JSON.stringify({ email: email.trim(), password }),
+	});
+	const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+	if (!res.ok) {
+		const detail = String(body.detail || body.message || `HTTP ${res.status}`);
+		return { ok: false, message: `Error al iniciar sesión en Momentia: ${detail}` };
 	}
+	const token = String(body.access_token || body.token || body.jwt || "");
+	const cookies = extractSetCookies(res, "moment-ia.shop");
+	const state: StorageState = { cookies, token: token || undefined };
+	await db.kvSet("session:momentia", JSON.stringify(state));
+	await db.kvSet("session_status:momentia", "valid");
+	if (saveCreds) {
+		await db.kvSet("creds:momentia", JSON.stringify({ email: email.trim(), password }));
+	}
+	return { ok: true, message: "Momentia conectado correctamente." };
+}
+
+export async function loginLumepic(
+	db: D1Client,
+	email: string,
+	password: string,
+	saveCreds = true,
+): Promise<{ ok: boolean; message: string }> {
+	const res = await fetch("https://photographer.lumepic.com/api/auth/login", {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Accept: "application/json",
+			"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+		},
+		body: JSON.stringify({ email: email.trim(), password }),
+	});
+	const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+	if (!res.ok) {
+		const detail = String(body.message || body.error || `HTTP ${res.status}`);
+		return { ok: false, message: `Error al iniciar sesión en Lumepic: ${detail}` };
+	}
+	const token = String(body.accessToken || body.access_token || body.token || "");
+	const cookies = extractSetCookies(res, "photographer.lumepic.com");
+	if (token && !cookies.some((c) => c.name === "lumepic-token")) {
+		cookies.push({ name: "lumepic-token", value: token, domain: "photographer.lumepic.com" });
+	}
+	const state: StorageState = { cookies, token: token || undefined };
+	await db.kvSet("session:lumepic", JSON.stringify(state));
+	await db.kvSet("session_status:lumepic", "valid");
+	if (saveCreds) {
+		await db.kvSet("creds:lumepic", JSON.stringify({ email: email.trim(), password }));
+	}
+	return { ok: true, message: "Lumepic conectado correctamente." };
+}
+
+async function syncMomentia(db: D1Client, allowRelogin = true): Promise<Record<string, unknown>> {
+	const t0 = Date.now();
+	let rawState = await db.kvGet("session:momentia");
+	if (!rawState) {
+		const credsRaw = await db.kvGet("creds:momentia");
+		if (credsRaw && allowRelogin) {
+			const creds = JSON.parse(credsRaw) as SavedCreds;
+			const relog = await loginMomentia(db, creds.email, creds.password, false);
+			if (relog.ok) rawState = await db.kvGet("session:momentia");
+		}
+	}
+	if (!rawState) {
+		return { platform: "momentia", status: "auth_required", message: "Sin cuenta conectada en Momentia." };
+	}
+
 	const state = JSON.parse(rawState) as StorageState;
 	const cookieHeader = buildCookieHeader(state, "moment");
 	const headers: Record<string, string> = {
 		"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 		Accept: "application/json",
-		Cookie: cookieHeader,
+		...(cookieHeader ? { Cookie: cookieHeader } : {}),
 	};
-
-	// Also attach any auth token found in localStorage
-	for (const org of state.origins || []) {
-		for (const item of org.localStorage || []) {
-			if (/token|jwt|auth/i.test(item.name) && item.value && item.value.length > 20) {
-				headers["Authorization"] = item.value.startsWith("Bearer ") ? item.value : `Bearer ${item.value}`;
-				break;
+	if (state.token) {
+		headers["Authorization"] = state.token.startsWith("Bearer ") ? state.token : `Bearer ${state.token}`;
+	} else {
+		for (const org of state.origins || []) {
+			for (const item of org.localStorage || []) {
+				if (/token|jwt|auth/i.test(item.name) && item.value && item.value.length > 20) {
+					headers["Authorization"] = item.value.startsWith("Bearer ") ? item.value : `Bearer ${item.value}`;
+					break;
+				}
 			}
 		}
 	}
 
 	const res = await fetch("https://moment-ia.shop/api/photographer/sales?page=1&limit=20", { headers });
 	if (res.status === 401 || res.status === 403) {
+		if (allowRelogin) {
+			const credsRaw = await db.kvGet("creds:momentia");
+			if (credsRaw) {
+				const creds = JSON.parse(credsRaw) as SavedCreds;
+				const relog = await loginMomentia(db, creds.email, creds.password, false);
+				if (relog.ok) return syncMomentia(db, false);
+			}
+		}
 		await db.kvSet("session_status:momentia", "expired");
-		const msg = `Sesión de Momentia expirada (HTTP ${res.status}). Reconectá tu cuenta.`;
+		const msg = `Sesión de Momentia expirada (HTTP ${res.status}). Reconectá tu cuenta en Cuentas y Config.`;
 		await logSync(db, "momentia", "auth_required", 0, msg, Date.now() - t0);
 		return { platform: "momentia", status: "auth_required", message: msg };
 	}
@@ -231,9 +339,41 @@ async function syncMomentia(db: TursoClient): Promise<Record<string, unknown>> {
 		return { platform: "momentia", status: "error", message: msg };
 	}
 
-	const data = (await res.json()) as { orders?: Array<Record<string, unknown>> };
-	const orders = data.orders || [];
-	const normalized: NormalizedSale[] = orders
+	const firstData = (await res.json()) as {
+		orders?: Array<Record<string, unknown>>;
+		total?: number;
+		has_more?: boolean;
+	};
+	const allOrders = [...(firstData.orders || [])];
+
+	// Incremental or backfill pagination
+	const localRows = await db.query<{ external_id: string }>(
+		"SELECT external_id FROM sales WHERE platform = 'momentia' AND is_demo = 0",
+	);
+	const existingIds = new Set(localRows.map((r) => r.external_id));
+	const totalRemote = Number(firstData.total || 0);
+	const isBackfill = existingIds.size < totalRemote;
+	let hasMore = Boolean(firstData.has_more);
+	const firstIds = allOrders.map((o) => String(o.order_id || ""));
+	const allKnownFirst = firstIds.length > 0 && firstIds.every((id) => existingIds.has(id));
+
+	if (hasMore && (isBackfill || !allKnownFirst)) {
+		const maxPages = isBackfill ? 35 : 5;
+		for (let pageNum = 2; pageNum <= maxPages; pageNum++) {
+			const pr = await fetch(`https://moment-ia.shop/api/photographer/sales?page=${pageNum}&limit=20`, { headers });
+			if (!pr.ok) break;
+			const pData = (await pr.json()) as { orders?: Array<Record<string, unknown>>; has_more?: boolean };
+			const pOrders = pData.orders || [];
+			if (pOrders.length === 0) break;
+			allOrders.push(...pOrders);
+			hasMore = Boolean(pData.has_more);
+			if (!hasMore) break;
+			const pIds = pOrders.map((o) => String(o.order_id || ""));
+			if (!isBackfill && pIds.every((id) => existingIds.has(id))) break;
+		}
+	}
+
+	const normalized: NormalizedSale[] = allOrders
 		.filter((o) => o.order_id)
 		.map((o) => ({
 			external_id: String(o.order_id),
@@ -253,37 +393,59 @@ async function syncMomentia(db: TursoClient): Promise<Record<string, unknown>> {
 	return { platform: "momentia", status: "success", total_fetched: normalized.length, new_sales: newCount };
 }
 
-async function syncLumepic(db: TursoClient): Promise<Record<string, unknown>> {
+async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<string, unknown>> {
 	const t0 = Date.now();
-	const rawState = await db.kvGet("session:lumepic");
+	let rawState = await db.kvGet("session:lumepic");
 	if (!rawState) {
-		return { platform: "lumepic", status: "auth_required", message: "Sin sesión guardada para Lumepic." };
+		const credsRaw = await db.kvGet("creds:lumepic");
+		if (credsRaw && allowRelogin) {
+			const creds = JSON.parse(credsRaw) as SavedCreds;
+			const relog = await loginLumepic(db, creds.email, creds.password, false);
+			if (relog.ok) rawState = await db.kvGet("session:lumepic");
+		}
 	}
+	if (!rawState) {
+		return { platform: "lumepic", status: "auth_required", message: "Sin cuenta conectada en Lumepic." };
+	}
+
 	const state = JSON.parse(rawState) as StorageState;
 	const cookieHeader = buildCookieHeader(state, "lumepic");
 	const csrf = (state.cookies || []).find((c) => c.name === "lumepic-csrf-token")?.value || "";
-	const hasToken = (state.cookies || []).some((c) => c.name === "lumepic-token" && c.value);
+	const hasToken = Boolean(state.token) || (state.cookies || []).some((c) => c.name === "lumepic-token" && c.value);
 	if (!hasToken) {
+		if (allowRelogin) {
+			const credsRaw = await db.kvGet("creds:lumepic");
+			if (credsRaw) {
+				const creds = JSON.parse(credsRaw) as SavedCreds;
+				const relog = await loginLumepic(db, creds.email, creds.password, false);
+				if (relog.ok) return syncLumepic(db, false);
+			}
+		}
 		await db.kvSet("session_status:lumepic", "expired");
-		const msg = "Sesión de Lumepic expirada (falta lumepic-token). Reconectá tu cuenta.";
+		const msg = "Sesión de Lumepic expirada. Reconectá tu cuenta en Cuentas y Config.";
 		await logSync(db, "lumepic", "auth_required", 0, msg, Date.now() - t0);
 		return { platform: "lumepic", status: "auth_required", message: msg };
 	}
 
 	const headers: Record<string, string> = {
 		"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-		Cookie: cookieHeader,
+		...(cookieHeader ? { Cookie: cookieHeader } : {}),
+		...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
 		...(csrf ? { "x-csrf-token": csrf } : {}),
 	};
 
-	// Check auth / sales page
-	const pageRes = await fetch("https://photographer.lumepic.com/es/sales", {
-		headers,
-		redirect: "manual",
-	});
+	const pageRes = await fetch("https://photographer.lumepic.com/es/sales", { headers, redirect: "manual" });
 	if (pageRes.status === 401 || pageRes.status === 403 || (pageRes.status >= 300 && pageRes.status < 400)) {
 		const loc = pageRes.headers.get("location") || "";
 		if (pageRes.status === 401 || pageRes.status === 403 || /login|signin|ingresar|auth/i.test(loc)) {
+			if (allowRelogin) {
+				const credsRaw = await db.kvGet("creds:lumepic");
+				if (credsRaw) {
+					const creds = JSON.parse(credsRaw) as SavedCreds;
+					const relog = await loginLumepic(db, creds.email, creds.password, false);
+					if (relog.ok) return syncLumepic(db, false);
+				}
+			}
 			await db.kvSet("session_status:lumepic", "expired");
 			const msg = `Sesión de Lumepic expirada (HTTP ${pageRes.status}). Reconectá tu cuenta.`;
 			await logSync(db, "lumepic", "auth_required", 0, msg, Date.now() - t0);
@@ -293,13 +455,20 @@ async function syncLumepic(db: TursoClient): Promise<Record<string, unknown>> {
 
 	const html = await pageRes.text();
 	if (/type=["']password["']/i.test(html)) {
+		if (allowRelogin) {
+			const credsRaw = await db.kvGet("creds:lumepic");
+			if (credsRaw) {
+				const creds = JSON.parse(credsRaw) as SavedCreds;
+				const relog = await loginLumepic(db, creds.email, creds.password, false);
+				if (relog.ok) return syncLumepic(db, false);
+			}
+		}
 		await db.kvSet("session_status:lumepic", "expired");
-		const msg = "Sesión de Lumepic expirada (mostró pantalla de login). Reconectá tu cuenta.";
+		const msg = "Sesión de Lumepic expirada. Reconectá tu cuenta.";
 		await logSync(db, "lumepic", "auth_required", 0, msg, Date.now() - t0);
 		return { platform: "lumepic", status: "auth_required", message: msg };
 	}
 
-	// Extract sale UUIDs embedded in the page / RSC payload and fetch /api/sales/<uuid>
 	const uuids = Array.from(new Set(html.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) || []));
 	const normalized: NormalizedSale[] = [];
 	for (const id of uuids.slice(0, 30)) {
@@ -307,8 +476,16 @@ async function syncLumepic(db: TursoClient): Promise<Record<string, unknown>> {
 			headers: { ...headers, Accept: "application/json" },
 		});
 		if (sr.status === 401 || sr.status === 403) {
+			if (allowRelogin) {
+				const credsRaw = await db.kvGet("creds:lumepic");
+				if (credsRaw) {
+					const creds = JSON.parse(credsRaw) as SavedCreds;
+					const relog = await loginLumepic(db, creds.email, creds.password, false);
+					if (relog.ok) return syncLumepic(db, false);
+				}
+			}
 			await db.kvSet("session_status:lumepic", "expired");
-			const msg = `Sesión de Lumepic expirada (HTTP ${sr.status} en /api/sales). Reconectá tu cuenta.`;
+			const msg = `Sesión de Lumepic expirada (HTTP ${sr.status}). Reconectá tu cuenta.`;
 			await logSync(db, "lumepic", "auth_required", 0, msg, Date.now() - t0);
 			return { platform: "lumepic", status: "auth_required", message: msg };
 		}
@@ -370,7 +547,7 @@ async function syncLumepic(db: TursoClient): Promise<Record<string, unknown>> {
 	return { platform: "lumepic", status: "success", total_fetched: normalized.length, new_sales: newCount };
 }
 
-export async function syncAllPlatforms(db: TursoClient, target?: string | null): Promise<Array<Record<string, unknown>>> {
+export async function syncAllPlatforms(db: D1Client, target?: string | null): Promise<Array<Record<string, unknown>>> {
 	const results: Array<Record<string, unknown>> = [];
 	if (!target || target === "lumepic") {
 		try {
@@ -387,7 +564,6 @@ export async function syncAllPlatforms(db: TursoClient, target?: string | null):
 		}
 	}
 
-	// Update adaptive next_sync_at (10m if recent real sale in last 3h, else 120m)
 	const anyNew = results.some((r) => Number(r.new_sales || 0) > 0);
 	const cutoff = toArgentinaIso(new Date(Date.now() - 3 * 3600 * 1000).toISOString());
 	const recent = await db.query<{ c: number }>(

@@ -1,6 +1,6 @@
 import { handleLogin, SESSION_COOKIE_NAME, verifySession } from "./auth.ts";
-import { autoPairEvents, syncAllPlatforms } from "./sync.ts";
-import { type Env, TursoClient } from "./turso.ts";
+import { D1Client, type Env } from "./db.ts";
+import { autoPairEvents, loginLumepic, loginMomentia, syncAllPlatforms } from "./sync.ts";
 
 function arNow(): Date {
 	return new Date(Date.now() - 3 * 3600 * 1000);
@@ -52,7 +52,7 @@ export default {
 		const path = url.pathname;
 
 		if (path === "/healthz") {
-			return Response.json({ status: "ok", runtime: "cloudflare-workers" });
+			return Response.json({ status: "ok", runtime: "cloudflare-d1" });
 		}
 		if (path === "/api/auth/login" && request.method === "POST") {
 			return handleLogin(request, env);
@@ -69,7 +69,6 @@ export default {
 			return env.ASSETS.fetch(request);
 		}
 
-		// Require valid PIN session for all other routes
 		const authed = await verifySession(request, env);
 		if (!authed) {
 			if (path.startsWith("/api/")) {
@@ -82,7 +81,8 @@ export default {
 			return env.ASSETS.fetch(request);
 		}
 
-		const db = new TursoClient(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
+		const db = new D1Client(env.DB);
+		await db.ensureSchema();
 
 		if (path === "/api/months") {
 			const rows = await db.query<{ m: string }>(
@@ -290,8 +290,12 @@ export default {
 		if (path === "/api/sync/status") {
 			const lumeSess = await db.kvGet("session:lumepic");
 			const momSess = await db.kvGet("session:momentia");
-			const lumeHealth = lumeSess ? (await db.kvGet("session_status:lumepic")) || "valid" : "disconnected";
-			const momHealth = momSess ? (await db.kvGet("session_status:momentia")) || "valid" : "disconnected";
+			const lumeCreds = await db.kvGet("creds:lumepic");
+			const momCreds = await db.kvGet("creds:momentia");
+			const lumeConnected = Boolean(lumeSess || lumeCreds);
+			const momConnected = Boolean(momSess || momCreds);
+			const lumeHealth = lumeConnected ? (await db.kvGet("session_status:lumepic")) || "valid" : "disconnected";
+			const momHealth = momConnected ? (await db.kvGet("session_status:momentia")) || "valid" : "disconnected";
 			const schedRaw = await db.kvGet("scheduler_state");
 			const cfgRaw = await db.kvGet("app_config");
 			const logs = await db.query("SELECT * FROM sync_logs ORDER BY id DESC LIMIT 12");
@@ -299,16 +303,12 @@ export default {
 				active_sync_interval_minutes: 10,
 				idle_sync_interval_minutes: 120,
 				currency: "ARS",
-				lumepic_login_url: "https://photographer.lumepic.com/es/sales",
-				lumepic_dashboard_url: "https://photographer.lumepic.com/es/sales",
-				momentia_login_url: "https://moment-ia.shop/photographer/dashboard?section=sales",
-				momentia_dashboard_url: "https://moment-ia.shop/photographer/dashboard?section=sales",
 				...(cfgRaw ? JSON.parse(cfgRaw) : {}),
 			};
 			return Response.json({
 				config: cfg,
 				scheduler: schedRaw ? JSON.parse(schedRaw) : { mode: "active", interval_minutes: 10, next_sync_at: null },
-				sessions: { lumepic: Boolean(lumeSess), momentia: Boolean(momSess) },
+				sessions: { lumepic: lumeConnected, momentia: momConnected },
 				session_health: { lumepic: lumeHealth, momentia: momHealth },
 				logs,
 			});
@@ -318,6 +318,23 @@ export default {
 			const target = url.searchParams.get("platform");
 			const results = await syncAllPlatforms(db, target);
 			return Response.json({ results });
+		}
+
+		if (path.startsWith("/api/connect/") && request.method === "POST") {
+			const plat = path.split("/").pop() || "";
+			const body = (await request.json().catch(() => ({}))) as { email?: string; password?: string };
+			if (!body.email || !body.password) {
+				return Response.json({ detail: "Ingresá tu email y contraseña." }, { status: 400 });
+			}
+			const res = plat === "lumepic"
+				? await loginLumepic(db, body.email, body.password, true)
+				: plat === "momentia"
+					? await loginMomentia(db, body.email, body.password, true)
+					: { ok: false, message: "Plataforma inválida." };
+			if (!res.ok) {
+				return Response.json({ detail: res.message }, { status: 401 });
+			}
+			return Response.json({ ok: true, platform: plat, connected: true, message: res.message });
 		}
 
 		if (path.startsWith("/api/session/import/") && request.method === "POST") {
@@ -332,21 +349,15 @@ export default {
 			}
 			await db.kvSet(`session:${plat}`, JSON.stringify(parsed));
 			await db.kvSet(`session_status:${plat}`, "valid");
-			return Response.json({ ok: true, platform: plat, message: `Sesión de ${plat} importada correctamente.` });
+			return Response.json({ ok: true, platform: plat, message: `Sesión de ${plat} importada.` });
 		}
 
 		if (path.startsWith("/api/disconnect/") && request.method === "POST") {
 			const plat = path.split("/").pop() || "";
 			await db.kvDelete(`session:${plat}`);
+			await db.kvDelete(`creds:${plat}`);
 			await db.kvDelete(`session_status:${plat}`);
 			return Response.json({ platform: plat, connected: false });
-		}
-
-		if (path.startsWith("/api/connect/") && request.method === "POST") {
-			return Response.json(
-				{ detail: "En Cloudflare Workers, usá 'conectar_cuentas.bat' en tu PC o el botón 'Importar JSON' para actualizar la sesión." },
-				{ status: 400 },
-			);
 		}
 
 		if (path === "/api/config" && request.method === "POST") {
@@ -357,18 +368,66 @@ export default {
 			return Response.json({ ok: true, config: merged });
 		}
 
+		if (path === "/api/admin/import-dump" && request.method === "POST") {
+			const body = (await request.json()) as {
+				events: Array<Record<string, unknown>>;
+				sales: Array<Record<string, unknown>>;
+				kv?: Array<Record<string, unknown>>;
+			};
+			const idMap = new Map<number, number>();
+			for (const ev of body.events || []) {
+				await db.execute(
+					`INSERT INTO events (platform, external_id, name, canonical_name, event_date, is_demo, created_at)
+					 VALUES (?, ?, ?, ?, ?, 0, ?)
+					 ON CONFLICT(platform, external_id) DO UPDATE SET
+					   name = excluded.name,
+					   canonical_name = COALESCE(excluded.canonical_name, events.canonical_name),
+					   event_date = COALESCE(excluded.event_date, events.event_date)`,
+					[ev.platform, ev.external_id, ev.name, ev.canonical_name, ev.event_date, ev.created_at],
+				);
+				const [row] = await db.query<{ id: number }>(
+					"SELECT id FROM events WHERE platform = ? AND external_id = ?",
+					[ev.platform, ev.external_id],
+				);
+				if (row) idMap.set(Number(ev.id), row.id);
+			}
+
+			const stmts = (body.sales || []).map((s) => ({
+				sql: `INSERT INTO sales (platform, external_id, event_id, event_name, sold_at, amount, items_count, buyer_name, status, is_demo, raw_json, synced_at)
+					  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+					  ON CONFLICT(platform, external_id) DO UPDATE SET
+					    amount = excluded.amount,
+					    items_count = excluded.items_count,
+					    sold_at = excluded.sold_at,
+					    event_id = excluded.event_id,
+					    event_name = excluded.event_name`,
+				params: [
+					s.platform, s.external_id, idMap.get(Number(s.event_id)) ?? null, s.event_name,
+					s.sold_at, s.amount, s.items_count, s.buyer_name,
+					s.status || "completed", s.raw_json, s.synced_at,
+				],
+			}));
+			await db.rawBatch(stmts);
+			await autoPairEvents(db);
+			for (const k of body.kv || []) {
+				await db.kvSet(String(k.key), String(k.value));
+			}
+			return Response.json({ ok: true, imported_events: body.events?.length || 0, imported_sales: body.sales?.length || 0 });
+		}
+
 		return Response.json({ detail: "Not found" }, { status: 404 });
 	},
 
 	async scheduled(_event: unknown, env: Env): Promise<void> {
-		const db = new TursoClient(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN);
+		const db = new D1Client(env.DB);
+		await db.ensureSchema();
 		const schedRaw = await db.kvGet("scheduler_state");
 		if (schedRaw) {
 			const sched = JSON.parse(schedRaw) as { next_sync_at?: string };
 			if (sched.next_sync_at) {
 				const nextMs = new Date(sched.next_sync_at + "Z").getTime() + 3 * 3600_000;
 				if (Date.now() + 60_000 < nextMs) {
-					return; // Wait until adaptive interval elapses
+					return;
 				}
 			}
 		}
