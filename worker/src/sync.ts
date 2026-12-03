@@ -483,6 +483,7 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 		return { platform: "lumepic", status: "error", message: msg };
 	}
 
+	const APPROVED_STATUSES = new Set(["approved", "completed", "paid"]);
 	const firstData = (await listRes.json()) as { items?: Array<Record<string, unknown>>; count?: number };
 	const allSummaries = [...(firstData.items || [])];
 	const totalRemote = Number(firstData.count || allSummaries.length);
@@ -491,9 +492,10 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 		"SELECT external_id FROM sales WHERE platform = 'lumepic' AND is_demo = 0",
 	);
 	const existingIds = new Set(existingRows.map((r) => r.external_id));
+	const backfillDone = Boolean(await db.kvGet("lumepic_backfill_done"));
 
-	// Paginate older Lumepic pages only if local DB is behind remote count
-	if (existingIds.size < totalRemote && allSummaries.length < totalRemote) {
+	// Paginate older Lumepic pages only when initial backfill is not yet complete
+	if (!backfillDone && allSummaries.length < totalRemote) {
 		for (let skip = 50; skip < Math.min(totalRemote, 300); skip += 50) {
 			const pr = await fetch(`https://photographer.lumepic.com/api/sales?pagination[limit]=50&pagination[skip]=${skip}`, { headers });
 			if (!pr.ok) break;
@@ -503,10 +505,13 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 		}
 	}
 
-	const newSummaries = allSummaries.filter((s) => s.id && !existingIds.has(String(s.id)));
+	const approvedSummaries = allSummaries.filter(
+		(s) => s.id && APPROVED_STATUSES.has(String(s.status || "").toLowerCase()),
+	);
+	const newSummaries = approvedSummaries.filter((s) => !existingIds.has(String(s.id)));
 	const normalized: NormalizedSale[] = [];
 
-	// Fetch details (/api/sales/<id>) in parallel batches of 8 ONLY for genuinely new sales (capped at 35 to stay under Workers 50-subrequest limit)
+	// Fetch details (/api/sales/<id>) in parallel batches of 8 ONLY for genuinely new approved sales
 	const toFetch = newSummaries.slice(0, 35);
 	for (let i = 0; i < toFetch.length; i += 8) {
 		const chunk = toFetch.slice(i, i + 8);
@@ -523,6 +528,9 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 		);
 
 		for (const { summary, detail } of details) {
+			if (detail?.status && !APPROVED_STATUSES.has(String(detail.status).toLowerCase())) {
+				continue;
+			}
 			const item = detail || summary;
 			const lineItems = Array.isArray(item.lineItems) ? (item.lineItems as Array<Record<string, unknown>>) : [];
 			const myLineIds = new Set<string>();
@@ -578,10 +586,13 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 	}
 
 	const newCount = normalized.length > 0 ? await upsertSalesBatch(db, "lumepic", normalized) : 0;
+	if (!backfillDone && newSummaries.length <= 35) {
+		await db.kvSet("lumepic_backfill_done", "1");
+	}
 	await db.kvSet("session_status:lumepic", "valid");
-	const msg = `Revisadas ${allSummaries.length}/${totalRemote} ventas (${newCount} nuevas).`;
+	const msg = `Revisadas ${approvedSummaries.length} ventas aprobadas (${newCount} nuevas).`;
 	await logSync(db, "lumepic", "success", newCount, msg, Date.now() - t0);
-	return { platform: "lumepic", status: "success", total_fetched: allSummaries.length, total_remote: totalRemote, new_sales: newCount };
+	return { platform: "lumepic", status: "success", total_fetched: approvedSummaries.length, total_remote: totalRemote, new_sales: newCount };
 }
 
 export async function syncAllPlatforms(db: D1Client, target?: string | null): Promise<Array<Record<string, unknown>>> {

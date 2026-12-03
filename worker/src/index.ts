@@ -14,7 +14,7 @@ function buildSalesFilter(params: URLSearchParams, alias = ""): { where: string;
 	const month = params.get("month") || "all";
 	const dateMode = params.get("date_mode") || "sale_date";
 
-	const clauses: string[] = [`${p}status != 'refunded'`];
+	const clauses: string[] = [`${p}status IN ('completed', 'approved', 'paid')`];
 	const args: unknown[] = [];
 
 	if (platform !== "all") {
@@ -86,7 +86,7 @@ export default {
 
 		if (path === "/api/months") {
 			const rows = await db.query<{ m: string }>(
-				`SELECT DISTINCT substr(sold_at, 1, 7) AS m FROM sales WHERE status != 'refunded'
+				`SELECT DISTINCT substr(sold_at, 1, 7) AS m FROM sales WHERE status IN ('completed', 'approved', 'paid')
 				 UNION
 				 SELECT DISTINCT substr(event_date, 1, 7) AS m FROM events WHERE event_date IS NOT NULL
 				 ORDER BY m DESC`,
