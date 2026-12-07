@@ -300,6 +300,7 @@ export default {
 			const cfgRaw = await db.kvGet("app_config");
 			const logs = await db.query("SELECT * FROM sync_logs ORDER BY id DESC LIMIT 12");
 			const cfg = {
+				auto_sync_enabled: true,
 				active_sync_interval_minutes: 10,
 				idle_sync_interval_minutes: 120,
 				currency: "ARS",
@@ -421,6 +422,11 @@ export default {
 	async scheduled(_event: unknown, env: Env): Promise<void> {
 		const db = new D1Client(env.DB);
 		await db.ensureSchema();
+		const cfgRaw = await db.kvGet("app_config");
+		const cfg = cfgRaw ? (JSON.parse(cfgRaw) as { auto_sync_enabled?: boolean }) : {};
+		if (cfg.auto_sync_enabled === false) {
+			return;
+		}
 		const schedRaw = await db.kvGet("scheduler_state");
 		if (schedRaw) {
 			const sched = JSON.parse(schedRaw) as { next_sync_at?: string };

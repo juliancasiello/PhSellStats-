@@ -487,12 +487,22 @@ async function loadSyncStatus() {
   document.getElementById('cfgMomLogin').value = cfg.momentia_login_url;
   document.getElementById('cfgMomDash').value = cfg.momentia_dashboard_url;
 
+  const autoEnabled = cfg.auto_sync_enabled !== false;
+  const toggleEl = document.getElementById('toggleAutoSync');
+  if (toggleEl) toggleEl.checked = autoEnabled;
+
   const sched = data.scheduler;
   const pill = document.getElementById('schedulerStatusPill');
-  if (sched && pill) {
-    const modeLabel = sched.mode === 'active' ? 'Activo (~10m)' : 'Reposo (~2h)';
-    const nextTime = sched.next_sync_at ? fmtDate(sched.next_sync_at) : '—';
-    pill.textContent = `Auto: ${modeLabel} · Próx: ${nextTime}`;
+  if (pill) {
+    if (!autoEnabled) {
+      pill.textContent = 'Auto: Desactivado';
+      pill.className = 'ml-2 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400';
+    } else if (sched) {
+      const modeLabel = sched.mode === 'active' ? 'Activo (~10m)' : 'Reposo (~2h)';
+      const nextTime = sched.next_sync_at ? fmtDate(sched.next_sync_at) : '—';
+      pill.textContent = `Auto: ${modeLabel} · Próx: ${nextTime}`;
+      pill.className = 'ml-2 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300';
+    }
   }
 
   const setBadge = (elId, health, connected) => {
@@ -715,6 +725,20 @@ document.getElementById('btnSyncNow').addEventListener('click', async () => {
     await loadAll();
   } finally {
     spinner.classList.add('hidden');
+  }
+});
+
+document.getElementById('toggleAutoSync')?.addEventListener('change', async (e) => {
+  const enabled = Boolean(e.target.checked);
+  e.target.disabled = true;
+  try {
+    await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({ auto_sync_enabled: enabled }),
+    });
+    await loadSyncStatus();
+  } finally {
+    e.target.disabled = false;
   }
 });
 

@@ -78,6 +78,12 @@
           <span>Sincronizar</span>
         </button>
 
+        <label class="inline-flex items-center gap-2 bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-xs text-slate-300 cursor-pointer select-none" title="Activar o desactivar sincronización automática">
+          <span>Autosync</span>
+          <input id="toggleAutoSync" type="checkbox" class="sr-only peer" checked />
+          <div class="relative w-8 h-4 bg-slate-700 rounded-full peer peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:after:translate-x-4"></div>
+        </label>
+
         <button id="btnSettings" class="bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-200 text-sm px-3 py-1.5 rounded-lg transition cursor-pointer">
           Cuentas y Config
         </button>
