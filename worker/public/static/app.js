@@ -9,6 +9,7 @@ const state = {
   seriesMode: 'normal',
   rollingWindow: 24,
   currency: 'ARS',
+  lastSyncAt: null,
   lastAlertId: 0,
   timeseriesChart: null,
   eventsChart: null,
@@ -33,6 +34,33 @@ function fmtDate(iso) {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function fmtRelativeAgo(rawTs) {
+  if (!rawTs) return 'sin sincronizar';
+  const s = String(rawTs).trim();
+  const normalized = (s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s))
+    ? s
+    : `${s.replace(' ', 'T')}-03:00`;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return s;
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (diffSec < 60) return 'hace instantes';
+  if (diffSec < 3600) return `hace ${Math.floor(diffSec / 60)} min`;
+  if (diffSec < 86400) return `hace ${Math.floor(diffSec / 3600)} h`;
+  return `hace ${Math.floor(diffSec / 86400)} d`;
+}
+
+function renderLastSyncAgo() {
+  const el = document.getElementById('lastSyncAgo');
+  if (!el) return;
+  if (!state.lastSyncAt) {
+    el.textContent = 'Sin sincronizar';
+    el.title = '';
+    return;
+  }
+  el.textContent = `Últ. sync: ${fmtRelativeAgo(state.lastSyncAt)}`;
+  el.title = fmtDate(state.lastSyncAt);
 }
 
 function platformBadge(plat) {
@@ -547,6 +575,9 @@ async function loadSyncStatus() {
     banner.classList.add('hidden');
   }
 
+  state.lastSyncAt = (data.logs && data.logs.length > 0) ? data.logs[0].created_at : null;
+  renderLastSyncAgo();
+
   const logsEl = document.getElementById('syncLogsList');
   if (!data.logs.length) {
     logsEl.innerHTML = '<p class="text-slate-500">Sin sincronizaciones ejecutadas aún.</p>';
@@ -804,3 +835,4 @@ document.getElementById('btnClearDemoQuick')?.addEventListener('click', clearDem
 // Initial load & auto-refresh UI every 60s
 loadAll();
 setInterval(loadAll, 60000);
+setInterval(renderLastSyncAgo, 30000);
