@@ -10,6 +10,7 @@ const state = {
   rollingWindow: 24,
   currency: 'ARS',
   lastSyncAt: null,
+  lastSyncDurationMs: null,
   lastAlertId: 0,
   timeseriesChart: null,
   eventsChart: null,
@@ -51,6 +52,14 @@ function fmtRelativeAgo(rawTs) {
   return `hace ${Math.floor(diffSec / 86400)} d`;
 }
 
+function fmtDuration(ms) {
+  if (ms == null || ms === '') return '';
+  const n = Number(ms);
+  if (Number.isNaN(n) || n < 0) return '';
+  if (n < 1000) return `${Math.round(n)} ms`;
+  return `${(n / 1000).toFixed(1)} s`;
+}
+
 function renderLastSyncAgo() {
   const el = document.getElementById('lastSyncAgo');
   if (!el) return;
@@ -59,8 +68,9 @@ function renderLastSyncAgo() {
     el.title = '';
     return;
   }
-  el.textContent = `Últ. sync: ${fmtRelativeAgo(state.lastSyncAt)}`;
-  el.title = fmtDate(state.lastSyncAt);
+  const dur = fmtDuration(state.lastSyncDurationMs);
+  el.textContent = `Últ. sync: ${fmtRelativeAgo(state.lastSyncAt)}${dur ? ` (${dur})` : ''}`;
+  el.title = `${fmtDate(state.lastSyncAt)}${dur ? ` · Duración: ${dur}` : ''}`;
 }
 
 function platformBadge(plat) {
@@ -584,7 +594,26 @@ async function loadSyncStatus() {
     banner.classList.add('hidden');
   }
 
-  state.lastSyncAt = (data.logs && data.logs.length > 0) ? data.logs[0].created_at : null;
+  const latestLog = (data.logs && data.logs.length > 0) ? data.logs[0] : null;
+  state.lastSyncAt = latestLog ? latestLog.created_at : null;
+  if (latestLog) {
+    const parseLogTs = (raw) => {
+      const s = String(raw || '').trim();
+      const normalized = (s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s)) ? s : `${s.replace(' ', 'T')}-03:00`;
+      const t = new Date(normalized).getTime();
+      return Number.isNaN(t) ? 0 : t;
+    };
+    const latestTs = parseLogTs(latestLog.created_at);
+    const runDurations = data.logs
+      .filter((l) => l.duration_ms != null && (!latestTs || Math.abs(latestTs - parseLogTs(l.created_at)) <= 65000))
+      .map((l) => Number(l.duration_ms))
+      .filter((n) => !Number.isNaN(n) && n >= 0);
+    state.lastSyncDurationMs = runDurations.length > 0
+      ? Math.max(...runDurations)
+      : (latestLog.duration_ms != null ? Number(latestLog.duration_ms) : null);
+  } else {
+    state.lastSyncDurationMs = null;
+  }
   renderLastSyncAgo();
 
   const logsEl = document.getElementById('syncLogsList');
@@ -599,7 +628,10 @@ async function loadSyncStatus() {
           <span class="font-semibold uppercase text-[10px] ${l.status === 'success' ? 'text-emerald-400' : 'text-rose-400'}">[${l.platform} · ${l.status}]</span>
           <span class="text-slate-300 ml-1">${l.message}</span>
         </div>
-        <span class="text-[10px] text-slate-500 whitespace-nowrap">${fmtDate(l.created_at)}</span>
+        <div class="flex items-center gap-2 whitespace-nowrap">
+          ${l.duration_ms != null ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 border border-borderdark text-[10px] font-mono ${Number(l.duration_ms) >= 10000 ? 'text-amber-300' : 'text-slate-300'}">${fmtDuration(l.duration_ms)}</span>` : ''}
+          <span class="text-[10px] text-slate-500">${fmtDate(l.created_at)}</span>
+        </div>
       </div>`
       )
       .join('');

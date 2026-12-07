@@ -298,7 +298,7 @@ export default {
 			const momHealth = momConnected ? (await db.kvGet("session_status:momentia")) || "valid" : "disconnected";
 			const schedRaw = await db.kvGet("scheduler_state");
 			const cfgRaw = await db.kvGet("app_config");
-			const logs = await db.query("SELECT * FROM sync_logs ORDER BY id DESC LIMIT 12");
+			const logs = await db.query("SELECT * FROM sync_logs ORDER BY id DESC LIMIT 20");
 			const cfg = {
 				auto_sync_enabled: true,
 				active_sync_interval_minutes: 20,

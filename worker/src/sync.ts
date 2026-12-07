@@ -379,12 +379,17 @@ async function syncMomentia(db: D1Client, allowRelogin = true): Promise<Record<s
 	);
 	const existingIds = new Set(localRows.map((r) => r.external_id));
 	const totalRemote = Number(firstData.total || 0);
-	const isBackfill = existingIds.size < totalRemote;
+	const backfillDone = Boolean(await db.kvGet("momentia_backfill_done")) || existingIds.size >= 50;
+	const isBackfill = !backfillDone && existingIds.size < totalRemote;
+	const missingCount = Math.max(0, totalRemote - existingIds.size);
 	let hasMore = Boolean(firstData.has_more);
-	const firstIds = allOrders.map((o) => String(o.order_id || ""));
-	const allKnownFirst = firstIds.length > 0 && firstIds.every((id) => existingIds.has(id));
+	const firstIds = allOrders.map((o) => String(o.order_id || "")).filter(Boolean);
+	let foundNewCount = firstIds.filter((id) => !existingIds.has(id)).length;
+	const allKnownFirst = firstIds.length > 0 && foundNewCount === 0;
 
-	if (hasMore && (isBackfill || !allKnownFirst)) {
+	// Only paginate beyond page 1 for true initial backfill, or incremental runs where page 1 didn't capture all new orders
+	const needMoreIncremental = !allKnownFirst && (foundNewCount < missingCount || foundNewCount >= firstIds.length);
+	if (hasMore && (isBackfill || needMoreIncremental)) {
 		const maxPages = isBackfill ? 35 : 5;
 		for (let pageNum = 2; pageNum <= maxPages; pageNum++) {
 			const pr = await fetch(`https://moment-ia.shop/api/photographer/sales?page=${pageNum}&limit=20`, { headers });
@@ -395,8 +400,10 @@ async function syncMomentia(db: D1Client, allowRelogin = true): Promise<Record<s
 			allOrders.push(...pOrders);
 			hasMore = Boolean(pData.has_more);
 			if (!hasMore) break;
-			const pIds = pOrders.map((o) => String(o.order_id || ""));
-			if (!isBackfill && pIds.every((id) => existingIds.has(id))) break;
+			const pIds = pOrders.map((o) => String(o.order_id || "")).filter(Boolean);
+			const pNewCount = pIds.filter((id) => !existingIds.has(id)).length;
+			foundNewCount += pNewCount;
+			if (!isBackfill && (pNewCount === 0 || (missingCount > 0 && foundNewCount >= missingCount))) break;
 		}
 	}
 
@@ -414,6 +421,9 @@ async function syncMomentia(db: D1Client, allowRelogin = true): Promise<Record<s
 		}));
 
 	const { newCount, newItems } = await upsertSalesBatch(db, "momentia", normalized);
+	if (!backfillDone) {
+		await db.kvSet("momentia_backfill_done", "1");
+	}
 	await db.kvSet("session_status:momentia", "valid");
 	const msg = `Sincronizadas ${normalized.length} ventas (${newCount} nuevas).`;
 	await logSync(db, "momentia", "success", newCount, msg, Date.now() - t0);
