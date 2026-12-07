@@ -29,6 +29,15 @@ function fmtMoney(val) {
   }).format(num);
 }
 
+function fmtMoneyCompact(val) {
+  const num = Number(val || 0);
+  const abs = Math.abs(num);
+  const sign = num < 0 ? '-' : '';
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(abs < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`;
+  return `${sign}$${Math.round(abs)}`;
+}
+
 function fmtDate(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -218,6 +227,7 @@ async function loadTimeseries() {
   }
 
   const isLine = state.seriesMode !== 'normal';
+  const isMobile = window.innerWidth < 640;
   const ctx = document.getElementById('timeseriesChart').getContext('2d');
   if (state.timeseriesChart) state.timeseriesChart.destroy();
 
@@ -272,7 +282,7 @@ async function loadTimeseries() {
       scales: {
         x: {
           stacked: !isLine,
-          ticks: { color: '#94a3b8', maxTicksLimit: 12, font: { size: 10 } },
+          ticks: { color: '#94a3b8', maxTicksLimit: isMobile ? 6 : 12, font: { size: 10 } },
           grid: { color: 'rgba(148, 163, 184, 0.08)' },
         },
         y: {
@@ -282,7 +292,7 @@ async function loadTimeseries() {
           ticks: {
             color: '#94a3b8',
             font: { size: 10 },
-            callback: (val) => (state.metric === 'revenue' ? fmtMoney(val) : val),
+            callback: (val) => (state.metric === 'revenue' ? (isMobile ? fmtMoneyCompact(val) : fmtMoney(val)) : val),
           },
           grid: { color: 'rgba(148, 163, 184, 0.08)' },
         },
@@ -307,10 +317,12 @@ async function loadEvents() {
     select.appendChild(opt);
   });
 
-  // Table: 1 single row per event (combining paired platforms), sorted by total revenue DESC
+  // Table & Mobile Cards: 1 single row per event (combining paired platforms), sorted by total revenue DESC
   const tbody = document.getElementById('eventsTableBody');
+  const mobileList = document.getElementById('eventsMobileList');
   if (!data.events.length) {
     tbody.innerHTML = '<tr><td colspan="6" class="py-4 text-center text-slate-500">Sin eventos en este período</td></tr>';
+    if (mobileList) mobileList.innerHTML = '<p class="py-3 text-center text-xs text-slate-500">Sin eventos en este período</p>';
   } else {
     const byEvent = {};
     data.events.forEach((ev) => {
@@ -353,6 +365,34 @@ async function loadEvents() {
           </tr>`;
       })
       .join('');
+
+    if (mobileList) {
+      mobileList.innerHTML = sortedGroups
+        .map((g) => {
+          const avgTicket = g.totalSales > 0 ? g.totalRev / g.totalSales : 0;
+          const badges = Array.from(g.platforms).map((p) => platformBadge(p)).join(' ');
+          return `
+            <div class="p-3 rounded-xl bg-slatebg border border-borderdark space-y-1.5">
+              <div class="flex items-start justify-between gap-2">
+                <div class="text-xs font-semibold text-slate-100 leading-snug min-w-0">
+                  ${g.name}
+                  ${g.paired ? '<span class="inline-block ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">🔗</span>' : ''}
+                </div>
+                <div class="text-sm font-bold text-white whitespace-nowrap shrink-0">${fmtMoney(g.totalRev)}</div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-400">
+                <div class="flex flex-wrap items-center gap-1">${badges}</div>
+                <div class="text-right">
+                  <span class="text-slate-200 font-medium">${g.totalItems} fotos</span>
+                  <span class="text-slate-500">(${g.totalSales} op.)</span>
+                  · <span>Ticket ${fmtMoneyCompact(avgTicket)}</span>
+                  · <span class="text-emerald-400">${g.maxVel}/h</span>
+                </div>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
   }
 
   // Paired events summary cards (events published on both Lumepic & Momentia)
@@ -389,7 +429,7 @@ async function loadEvents() {
           <div class="p-3.5 rounded-xl bg-slatebg border border-amber-500/30 space-y-1.5">
             <div class="text-xs font-semibold text-slate-200 truncate" title="${p.name}">${p.name}</div>
             <div class="text-lg font-bold text-white">${fmtMoney(total)} <span class="text-xs font-normal text-slate-400">· ${p.lumepic_cnt + p.momentia_cnt} fotos</span></div>
-            <div class="flex items-center justify-between text-[11px] text-slate-400">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 text-[11px] text-slate-400">
               <span class="text-indigo-300">Lumepic: ${fmtMoney(p.lumepic_rev)} (${p.lumepic_cnt} f.)</span>
               <span class="text-emerald-300">Momentia: ${fmtMoney(p.momentia_rev)} (${p.momentia_cnt} f.)</span>
             </div>
@@ -416,6 +456,7 @@ async function loadEvents() {
   if (container) {
     container.style.height = `${Math.max(280, evLabels.length * 32)}px`;
   }
+  const isMobile = window.innerWidth < 640;
   const ctx = document.getElementById('eventsChart').getContext('2d');
   if (state.eventsChart) state.eventsChart.destroy();
 
@@ -465,7 +506,12 @@ async function loadEvents() {
       scales: {
         x: {
           stacked: true,
-          ticks: { color: '#94a3b8', font: { size: 10 }, callback: (v) => fmtMoney(v) },
+          ticks: {
+            color: '#94a3b8',
+            font: { size: 10 },
+            maxTicksLimit: isMobile ? 5 : 8,
+            callback: (v) => (isMobile ? fmtMoneyCompact(v) : fmtMoney(v)),
+          },
           grid: { color: 'rgba(148, 163, 184, 0.08)' },
         },
         y: {
@@ -473,10 +519,11 @@ async function loadEvents() {
           ticks: {
             color: '#cbd5e1',
             autoSkip: false,
-            font: { size: 11 },
+            font: { size: isMobile ? 10 : 11 },
             callback: function (_, idx) {
               const lbl = evLabels[idx] || '';
-              return lbl.length > 26 ? lbl.slice(0, 25) + '…' : lbl;
+              const maxLen = isMobile ? 16 : 26;
+              return lbl.length > maxLen ? lbl.slice(0, maxLen - 1) + '…' : lbl;
             },
           },
           grid: { display: false },
@@ -495,8 +542,10 @@ async function loadSales() {
   const rows = await apiFetch(`/api/sales?${q}`);
   document.getElementById('salesCountLabel').textContent = `Mostrando ${rows.length} ventas recientes`;
   const tbody = document.getElementById('salesTableBody');
+  const mobileList = document.getElementById('salesMobileList');
   if (!rows.length) {
     tbody.innerHTML = '<tr><td colspan="6" class="py-4 text-center text-slate-500">No hay ventas registradas</td></tr>';
+    if (mobileList) mobileList.innerHTML = '<p class="py-3 text-center text-xs text-slate-500">No hay ventas registradas</p>';
     return;
   }
   tbody.innerHTML = rows
@@ -512,6 +561,29 @@ async function loadSales() {
     </tr>`
     )
     .join('');
+
+  if (mobileList) {
+    mobileList.innerHTML = rows
+      .map(
+        (s) => `
+      <div class="p-3 rounded-xl bg-slatebg border border-borderdark flex items-start justify-between gap-2.5">
+        <div class="min-w-0 space-y-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${platformBadge(s.platform)}
+            <span class="text-xs font-medium text-slate-100 truncate">${s.event_name}</span>
+          </div>
+          <div class="text-[11px] text-slate-400 truncate">
+            ${fmtDate(s.sold_at)}${s.buyer_name ? ` · ${s.buyer_name}` : ''}
+          </div>
+        </div>
+        <div class="text-right shrink-0">
+          <div class="text-sm font-bold text-white whitespace-nowrap">${fmtMoney(s.amount)}</div>
+          <div class="text-[10px] text-slate-400">${s.items_count} ${Number(s.items_count) === 1 ? 'foto' : 'fotos'}</div>
+        </div>
+      </div>`
+      )
+      .join('');
+  }
 }
 
 // Goals & Alerts removed from UI
@@ -544,18 +616,24 @@ async function loadSyncStatus() {
 
   const sched = data.scheduler;
   const pill = document.getElementById('schedulerStatusPill');
-  if (pill) {
+  const pillMob = document.getElementById('schedulerStatusPillMobile');
+  const pillTargets = [
+    { el: pill, clsPrefix: 'hidden sm:inline-block ml-1.5 ' },
+    { el: pillMob, clsPrefix: '' },
+  ];
+  for (const { el, clsPrefix } of pillTargets) {
+    if (!el) continue;
     if (!autoEnabled) {
-      pill.textContent = 'Auto: Desactivado';
-      pill.className = 'ml-2 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400';
+      el.textContent = 'Auto: Desactivado';
+      el.className = `${clsPrefix}text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400`;
     } else if (sched) {
       const mins = Number(sched.interval_minutes || 20);
       const durLabel = mins >= 60 ? `${(mins / 60).toFixed(1).replace(/\.0$/, '')}h` : `${mins}m`;
       const modeNames = { active: 'Activo', warm: 'Tibio', cooling: 'Bajo', idle: 'Reposo', deep_idle: 'Reposo largo' };
       const modeLabel = modeNames[sched.mode] || 'Activo';
       const nextTime = sched.next_sync_at ? fmtDate(sched.next_sync_at) : '—';
-      pill.textContent = `Auto: ${modeLabel} (~${durLabel}) · Próx: ${nextTime}`;
-      pill.className = 'ml-2 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300';
+      el.textContent = `Auto: ${modeLabel} (~${durLabel}) · Próx: ${nextTime}`;
+      el.className = `${clsPrefix}text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300`;
     }
   }
 
@@ -630,12 +708,18 @@ async function loadSyncStatus() {
     logsEl.innerHTML = data.logs
       .map(
         (l) => `
-      <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-slatebg border border-borderdark">
-        <div>
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2 p-2.5 sm:p-2 rounded-lg bg-slatebg border border-borderdark">
+        <div class="flex items-center justify-between gap-2 sm:hidden">
           <span class="font-semibold uppercase text-[10px] ${l.status === 'success' ? 'text-emerald-400' : 'text-rose-400'}">[${l.platform} · ${l.status}]</span>
-          <span class="text-slate-300 ml-1">${l.message}</span>
+          <div class="flex items-center gap-1.5 whitespace-nowrap">
+            ${l.duration_ms != null ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 border border-borderdark text-[10px] font-mono ${Number(l.duration_ms) >= 10000 ? 'text-amber-300' : 'text-slate-300'}">${fmtDuration(l.duration_ms)}</span>` : ''}
+            <span class="text-[10px] text-slate-500">${fmtDate(l.created_at)}</span>
+          </div>
         </div>
-        <div class="flex items-center gap-2 whitespace-nowrap">
+        <div class="text-slate-300 leading-snug">
+          <span class="hidden sm:inline font-semibold uppercase text-[10px] mr-1 ${l.status === 'success' ? 'text-emerald-400' : 'text-rose-400'}">[${l.platform} · ${l.status}]</span>${l.message}
+        </div>
+        <div class="hidden sm:flex items-center gap-2 whitespace-nowrap shrink-0">
           ${l.duration_ms != null ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 border border-borderdark text-[10px] font-mono ${Number(l.duration_ms) >= 10000 ? 'text-amber-300' : 'text-slate-300'}">${fmtDuration(l.duration_ms)}</span>` : ''}
           <span class="text-[10px] text-slate-500">${fmtDate(l.created_at)}</span>
         </div>
@@ -708,6 +792,29 @@ async function importSession(platform) {
   }
 }
 
+function updateActiveFiltersBadge() {
+  const badge = document.getElementById('activeFiltersBadge');
+  if (!badge) return;
+  let active = 0;
+  if (state.event_name && state.event_name !== 'all') active++;
+  if (state.month && state.month !== 'all') active++;
+  if (state.date_mode && state.date_mode !== 'sale_date') active++;
+  if (active > 0) {
+    badge.textContent = String(active);
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
+
+document.getElementById('btnToggleMoreFilters')?.addEventListener('click', () => {
+  const wrap = document.getElementById('extraFiltersWrap');
+  const arrow = document.getElementById('moreFiltersArrow');
+  if (!wrap) return;
+  const isHidden = wrap.classList.toggle('hidden');
+  if (arrow) arrow.textContent = isHidden ? '▾' : '▴';
+});
+
 // Event listeners
 document.getElementById('filterPlatform').addEventListener('change', (e) => {
   state.platform = e.target.value;
@@ -715,6 +822,7 @@ document.getElementById('filterPlatform').addEventListener('change', (e) => {
 });
 document.getElementById('filterEvent').addEventListener('change', (e) => {
   state.event_name = e.target.value;
+  updateActiveFiltersBadge();
   loadAll();
 });
 document.getElementById('filterDays').addEventListener('change', (e) => {
@@ -722,14 +830,17 @@ document.getElementById('filterDays').addEventListener('change', (e) => {
   state.month = 'all';
   const mSel = document.getElementById('filterMonth');
   if (mSel) mSel.value = 'all';
+  updateActiveFiltersBadge();
   loadAll();
 });
 document.getElementById('filterMonth')?.addEventListener('change', (e) => {
   state.month = e.target.value;
+  updateActiveFiltersBadge();
   loadAll();
 });
 document.getElementById('filterDateMode')?.addEventListener('change', (e) => {
   state.date_mode = e.target.value;
+  updateActiveFiltersBadge();
   loadAll();
 });
 
@@ -755,8 +866,8 @@ document.querySelectorAll('.gran-btn').forEach((btn) => {
     }
     document.querySelectorAll('.gran-btn').forEach((b) => {
       b.className = b === btn
-        ? 'gran-btn px-2.5 py-1 bg-indigo-600 text-white font-medium cursor-pointer'
-        : 'gran-btn px-2.5 py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer';
+        ? 'gran-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-indigo-600 text-white font-medium cursor-pointer'
+        : 'gran-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer';
     });
     loadTimeseries();
   });
@@ -767,8 +878,8 @@ document.querySelectorAll('.metric-btn').forEach((btn) => {
     state.metric = btn.dataset.metric;
     document.querySelectorAll('.metric-btn').forEach((b) => {
       b.className = b === btn
-        ? 'metric-btn px-2.5 py-1 bg-indigo-600 text-white font-medium cursor-pointer'
-        : 'metric-btn px-2.5 py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer';
+        ? 'metric-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-indigo-600 text-white font-medium cursor-pointer'
+        : 'metric-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer';
     });
     loadTimeseries();
   });
@@ -779,8 +890,8 @@ document.querySelectorAll('.mode-btn').forEach((btn) => {
     state.seriesMode = btn.dataset.mode;
     document.querySelectorAll('.mode-btn').forEach((b) => {
       b.className = b === btn
-        ? 'mode-btn px-2.5 py-1 bg-indigo-600 text-white font-medium cursor-pointer'
-        : 'mode-btn px-2.5 py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer';
+        ? 'mode-btn flex-1 sm:flex-none text-center px-2 sm:px-2.5 py-1.5 sm:py-1 bg-indigo-600 text-white font-medium cursor-pointer'
+        : 'mode-btn flex-1 sm:flex-none text-center px-2 sm:px-2.5 py-1.5 sm:py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer';
     });
     const wrap = document.getElementById('rollingWindowWrap');
     if (wrap) {
@@ -972,11 +1083,11 @@ async function refreshPushUi() {
   if (quickBtn && quickIcon) {
     if (active) {
       quickIcon.textContent = '🔔';
-      quickBtn.className = 'inline-flex items-center gap-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer';
+      quickBtn.className = 'inline-flex items-center gap-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs px-2 sm:px-2.5 py-1.5 rounded-lg transition cursor-pointer';
       quickBtn.title = 'Alertas PWA activas en este dispositivo (tocá para probar o configurar)';
     } else {
       quickIcon.textContent = '🔕';
-      quickBtn.className = 'inline-flex items-center gap-1.5 bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-300 text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer';
+      quickBtn.className = 'inline-flex items-center gap-1.5 bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-300 text-xs px-2 sm:px-2.5 py-1.5 rounded-lg transition cursor-pointer';
       quickBtn.title = 'Activar notificaciones de nuevas ventas en esta App';
     }
   }

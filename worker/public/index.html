@@ -2,7 +2,7 @@
 <html lang="es" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0f19" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -29,42 +29,59 @@
     }
   </script>
 </head>
-<body class="bg-slatebg text-slate-100 min-h-screen antialiased selection:bg-indigo-500 selection:text-white">
-  <!-- Top Bar -->
-  <header class="sticky top-0 z-30 border-b border-borderdark bg-slatebg/90 backdrop-blur">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-emerald-400 flex items-center justify-center font-bold text-slate-950 shadow-lg shadow-indigo-500/20">
+<body class="bg-slatebg text-slate-100 min-h-screen antialiased overflow-x-hidden pb-[env(safe-area-inset-bottom)] selection:bg-indigo-500 selection:text-white">
+  <!-- Compact Sticky Top Bar -->
+  <header class="sticky top-0 z-30 border-b border-borderdark bg-slatebg/90 backdrop-blur pt-[env(safe-area-inset-top)]">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div class="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-xl bg-gradient-to-br from-indigo-500 to-emerald-400 flex items-center justify-center font-bold text-slate-950 text-sm sm:text-base shadow-lg shadow-indigo-500/20">
           PS
         </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-lg font-bold tracking-tight">PhSellStats</h1>
-            <span id="demoBadge" class="hidden text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
-              MODO DEMO
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 sm:gap-2">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight leading-tight truncate">PhSellStats</h1>
+            <span id="demoBadge" class="hidden text-[10px] sm:text-[11px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+              DEMO
             </span>
           </div>
-          <p class="text-xs text-slate-400">
-            Monitor unificado · Lumepic &amp; Momentia
-            <span id="schedulerStatusPill" class="ml-2 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300"></span>
+          <p class="text-[11px] text-slate-400 truncate">
+            <span id="lastSyncAgo" title="">Sin sincronizar</span>
+            <span id="schedulerStatusPill" class="hidden sm:inline-block ml-1.5 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300"></span>
           </p>
         </div>
       </div>
 
-      <!-- Filters & Actions -->
-      <div class="flex flex-wrap items-center gap-2">
-        <select id="filterPlatform" class="bg-cardbg border border-borderdark rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <option value="all">Todas las plataformas</option>
-          <option value="lumepic">Lumepic</option>
-          <option value="momentia">Momentia</option>
-          <option value="canon">Canon Fijo</option>
-        </select>
+      <!-- Compact Primary Actions -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="btnSyncNow" class="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-medium px-2.5 sm:px-3.5 py-1.5 rounded-lg transition cursor-pointer">
+          <span id="syncSpinner" class="hidden w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
+          <span class="sm:hidden">↻ Sync</span>
+          <span class="hidden sm:inline">Sincronizar</span>
+        </button>
 
-        <select id="filterEvent" class="bg-cardbg border border-borderdark rounded-lg px-3 py-1.5 text-sm max-w-[200px] focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <option value="all">Todos los eventos</option>
-        </select>
+        <button id="btnPushQuick" type="button" class="inline-flex items-center gap-1.5 bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-300 text-xs px-2 sm:px-2.5 py-1.5 rounded-lg transition cursor-pointer" title="Notificaciones de nuevas ventas en esta App">
+          <span id="pushQuickIcon">🔕</span>
+          <span id="pushQuickLabel" class="hidden sm:inline">Alertas</span>
+        </button>
 
-        <select id="filterDays" class="bg-cardbg border border-borderdark rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <button id="btnInstallPwa" type="button" class="hidden inline-flex items-center gap-1 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs font-medium px-2 sm:px-2.5 py-1.5 rounded-lg transition cursor-pointer" title="Instalar PhSellStats como aplicación">
+          <span class="sm:hidden">📲</span>
+          <span class="hidden sm:inline">Instalar App</span>
+        </button>
+
+        <button id="btnSettings" class="inline-flex items-center gap-1.5 bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-200 text-xs sm:text-sm px-2.5 sm:px-3 py-1.5 rounded-lg transition cursor-pointer" title="Cuentas y Configuración">
+          <span class="sm:hidden" aria-hidden="true">⚙️</span>
+          <span class="hidden sm:inline">Cuentas y Config</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
+    <!-- Dedicated Non-Sticky Filters & Autosync Bar -->
+    <section class="bg-cardbg border border-borderdark rounded-2xl p-3 sm:p-3.5 space-y-2.5">
+      <div class="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
+        <select id="filterDays" class="w-full sm:w-auto min-w-0 bg-slatebg border border-borderdark rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="1">Últimas 24h</option>
           <option value="7" selected>Últimos 7 días</option>
           <option value="30">Últimos 30 días</option>
@@ -72,56 +89,62 @@
           <option value="365">Todo el historial</option>
         </select>
 
-        <select id="filterMonth" class="bg-cardbg border border-borderdark rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" title="Filtrar por mes calendario">
-          <option value="all">Por período</option>
+        <select id="filterPlatform" class="w-full sm:w-auto min-w-0 bg-slatebg border border-borderdark rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <option value="all">Todas las plataformas</option>
+          <option value="lumepic">Lumepic</option>
+          <option value="momentia">Momentia</option>
+          <option value="canon">Canon Fijo</option>
         </select>
 
-        <select id="filterDateMode" class="bg-cardbg border border-borderdark rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" title="Cómo filtrar el período">
-          <option value="sale_date" selected>Por fecha de venta</option>
-          <option value="event_date">Por fecha del evento</option>
-        </select>
+        <div class="col-span-2 flex items-center justify-between gap-2 sm:contents">
+          <label class="inline-flex items-center gap-2 bg-slatebg border border-borderdark rounded-lg px-2.5 py-1.5 text-xs text-slate-300 cursor-pointer select-none sm:order-last sm:ml-auto" title="Activar o desactivar sincronización automática">
+            <span>Autosync</span>
+            <input id="toggleAutoSync" type="checkbox" class="sr-only peer" checked />
+            <div class="relative w-8 h-4 bg-slate-700 rounded-full peer peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:after:translate-x-4"></div>
+          </label>
 
-        <button id="btnSyncNow" class="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-3.5 py-1.5 rounded-lg transition cursor-pointer">
-          <span id="syncSpinner" class="hidden w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
-          <span>Sincronizar</span>
-        </button>
+          <button id="btnToggleMoreFilters" type="button" class="sm:hidden inline-flex items-center gap-1.5 bg-slatebg hover:bg-slate-800 border border-borderdark text-slate-300 text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer">
+            <span>Más filtros</span>
+            <span id="activeFiltersBadge" class="hidden px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[10px] font-semibold"></span>
+            <span id="moreFiltersArrow" class="text-[10px] text-slate-400">▾</span>
+          </button>
+        </div>
 
-        <span id="lastSyncAgo" class="text-[11px] text-slate-400 whitespace-nowrap" title=""></span>
+        <div id="extraFiltersWrap" class="hidden col-span-2 sm:flex sm:flex-wrap sm:items-center gap-2 pt-2 sm:pt-0 border-t border-borderdark/60 sm:border-0">
+          <select id="filterEvent" class="w-full sm:w-auto sm:max-w-[210px] min-w-0 bg-slatebg border border-borderdark rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="all">Todos los eventos</option>
+          </select>
 
-        <label class="inline-flex items-center gap-2 bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-xs text-slate-300 cursor-pointer select-none" title="Activar o desactivar sincronización automática">
-          <span>Autosync</span>
-          <input id="toggleAutoSync" type="checkbox" class="sr-only peer" checked />
-          <div class="relative w-8 h-4 bg-slate-700 rounded-full peer peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:after:translate-x-4"></div>
-        </label>
+          <div class="grid grid-cols-2 sm:flex gap-2">
+            <select id="filterMonth" class="w-full sm:w-auto min-w-0 bg-slatebg border border-borderdark rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" title="Filtrar por mes calendario">
+              <option value="all">Por período</option>
+            </select>
 
-        <button id="btnPushQuick" type="button" class="inline-flex items-center gap-1.5 bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-300 text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer" title="Notificaciones de nuevas ventas en esta App">
-          <span id="pushQuickIcon">🔕</span>
-          <span id="pushQuickLabel" class="hidden sm:inline">Alertas</span>
-        </button>
+            <select id="filterDateMode" class="w-full sm:w-auto min-w-0 bg-slatebg border border-borderdark rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" title="Cómo filtrar el período">
+              <option value="sale_date" selected>Por fecha de venta</option>
+              <option value="event_date">Por fecha del evento</option>
+            </select>
+          </div>
 
-        <button id="btnInstallPwa" type="button" class="hidden inline-flex items-center gap-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs font-medium px-2.5 py-1.5 rounded-lg transition cursor-pointer" title="Instalar PhSellStats como aplicación">
-          <span>Instalar App</span>
-        </button>
-
-        <button id="btnSettings" class="bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-200 text-sm px-3 py-1.5 rounded-lg transition cursor-pointer">
-          Cuentas y Config
-        </button>
+          <div class="sm:hidden pt-0.5 text-[11px] text-slate-400 flex items-center justify-between">
+            <span>Estado de Autosync:</span>
+            <span id="schedulerStatusPillMobile" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300"></span>
+          </div>
+        </div>
       </div>
-    </div>
-  </header>
+    </section>
 
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
     <!-- Expired Session Banner -->
-    <div id="expiredBanner" class="hidden rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div id="expiredBannerText" class="text-sm text-rose-200"></div>
+    <div id="expiredBanner" class="hidden rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div id="expiredBannerText" class="text-xs sm:text-sm text-rose-200"></div>
       <button onclick="document.getElementById('settingsModal').classList.remove('hidden')" class="text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 rounded-lg cursor-pointer">
         Revisar / Importar sesión
       </button>
     </div>
 
     <!-- Connection Banner (if neither connected) -->
-    <div id="connectBanner" class="hidden rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="text-sm text-indigo-200">
+    <div id="connectBanner" class="hidden rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3.5 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="text-xs sm:text-sm text-indigo-200">
         <span class="font-semibold">Bienvenido:</span> Todavía no conectaste tus cuentas de Lumepic o Momentia. Iniciá sesión desde <span class="font-semibold">Cuentas y Config</span> para empezar a sincronizar tus ventas.
       </div>
       <div class="flex items-center gap-2">
@@ -131,76 +154,78 @@
       </div>
     </div>
 
-    <!-- KPI Cards -->
-    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="bg-cardbg border border-borderdark rounded-2xl p-4">
-        <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Ingresos Totales</div>
-        <div id="kpiRevenue" class="text-2xl font-bold mt-1 text-white">$0</div>
-        <div id="kpiRevenueSplit" class="text-xs text-slate-400 mt-2 flex items-center gap-3">
+    <!-- KPI Cards (2x2 on mobile, 4-col on desktop) -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+      <div class="bg-cardbg border border-borderdark rounded-xl sm:rounded-2xl p-3 sm:p-4 min-w-0">
+        <div class="text-[10px] sm:text-xs font-medium text-slate-400 uppercase tracking-wider truncate">Ingresos Totales</div>
+        <div id="kpiRevenue" class="text-lg sm:text-2xl font-bold mt-1 text-white truncate">$0</div>
+        <div id="kpiRevenueSplit" class="text-[11px] sm:text-xs text-slate-400 mt-1.5 sm:mt-2 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-0.5 sm:gap-x-3 sm:gap-y-0.5">
           <span>Lumepic: —</span>
           <span>Momentia: —</span>
         </div>
       </div>
 
-      <div class="bg-cardbg border border-borderdark rounded-2xl p-4">
-        <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Fotos Vendidas</div>
-        <div id="kpiItems" class="text-2xl font-bold mt-1 text-white">0</div>
-        <div id="kpiSales" class="text-xs text-slate-400 mt-2">0 operaciones</div>
+      <div class="bg-cardbg border border-borderdark rounded-xl sm:rounded-2xl p-3 sm:p-4 min-w-0">
+        <div class="text-[10px] sm:text-xs font-medium text-slate-400 uppercase tracking-wider truncate">Fotos Vendidas</div>
+        <div id="kpiItems" class="text-lg sm:text-2xl font-bold mt-1 text-white truncate">0</div>
+        <div id="kpiSales" class="text-[11px] sm:text-xs text-slate-400 mt-1.5 sm:mt-2 truncate">0 operaciones</div>
       </div>
 
-      <div class="bg-cardbg border border-borderdark rounded-2xl p-4">
-        <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Ticket Promedio</div>
-        <div id="kpiAvgTicket" class="text-2xl font-bold mt-1 text-white">$0</div>
-        <div class="text-xs text-slate-400 mt-2">Promedio por operación</div>
+      <div class="bg-cardbg border border-borderdark rounded-xl sm:rounded-2xl p-3 sm:p-4 min-w-0">
+        <div class="text-[10px] sm:text-xs font-medium text-slate-400 uppercase tracking-wider truncate">Ticket Promedio</div>
+        <div id="kpiAvgTicket" class="text-lg sm:text-2xl font-bold mt-1 text-white truncate">$0</div>
+        <div class="text-[11px] sm:text-xs text-slate-400 mt-1.5 sm:mt-2 truncate">Promedio por operación</div>
       </div>
 
-      <div class="bg-cardbg border border-borderdark rounded-2xl p-4">
-        <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Velocidad (24h)</div>
-        <div id="kpiVelocity" class="text-2xl font-bold mt-1 text-emerald-400">0 / h</div>
-        <div id="kpiVelocitySub" class="text-xs text-slate-400 mt-2">Última hora: 0 ventas</div>
+      <div class="bg-cardbg border border-borderdark rounded-xl sm:rounded-2xl p-3 sm:p-4 min-w-0">
+        <div class="text-[10px] sm:text-xs font-medium text-slate-400 uppercase tracking-wider truncate">Velocidad (24h)</div>
+        <div id="kpiVelocity" class="text-lg sm:text-2xl font-bold mt-1 text-emerald-400 truncate">0 / h</div>
+        <div id="kpiVelocitySub" class="text-[11px] sm:text-xs text-slate-400 mt-1.5 sm:mt-2 leading-tight">Última hora: 0 ventas</div>
       </div>
     </section>
 
     <!-- Main Chart: Temporal Evolution -->
-    <section class="bg-cardbg border border-borderdark rounded-2xl p-5 flex flex-col">
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <section class="bg-cardbg border border-borderdark rounded-2xl p-3.5 sm:p-5 flex flex-col">
+      <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 mb-4">
         <div>
-          <h2 class="text-base font-semibold">Evolución Temporal de Ventas</h2>
-          <p class="text-xs text-slate-400">Comparativa entre Lumepic y Momentia</p>
+          <h2 class="text-sm sm:text-base font-semibold">Evolución Temporal de Ventas</h2>
+          <p class="text-[11px] sm:text-xs text-slate-400">Comparativa entre Lumepic y Momentia</p>
         </div>
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <div class="inline-flex rounded-lg border border-borderdark overflow-hidden">
-            <button data-gran="hour" class="gran-btn px-2.5 py-1 bg-indigo-600 text-white font-medium cursor-pointer">Por Hora</button>
-            <button data-gran="day" class="gran-btn px-2.5 py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Por Día</button>
-            <button data-gran="month" class="gran-btn px-2.5 py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Por Mes</button>
+        <div class="w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 text-xs">
+          <div class="flex w-full sm:w-auto rounded-lg border border-borderdark overflow-hidden">
+            <button data-gran="hour" class="gran-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-indigo-600 text-white font-medium cursor-pointer">Por Hora</button>
+            <button data-gran="day" class="gran-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Por Día</button>
+            <button data-gran="month" class="gran-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Por Mes</button>
           </div>
-          <div class="inline-flex rounded-lg border border-borderdark overflow-hidden">
-            <button data-metric="revenue" class="metric-btn px-2.5 py-1 bg-indigo-600 text-white font-medium cursor-pointer">Ingresos</button>
-            <button data-metric="count" class="metric-btn px-2.5 py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Fotos</button>
+          <div class="flex w-full sm:w-auto rounded-lg border border-borderdark overflow-hidden">
+            <button data-metric="revenue" class="metric-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-indigo-600 text-white font-medium cursor-pointer">Ingresos</button>
+            <button data-metric="count" class="metric-btn flex-1 sm:flex-none text-center px-2.5 py-1.5 sm:py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Fotos</button>
           </div>
-          <div class="inline-flex rounded-lg border border-borderdark overflow-hidden">
-            <button data-mode="normal" class="mode-btn px-2.5 py-1 bg-indigo-600 text-white font-medium cursor-pointer">Por período</button>
-            <button data-mode="cumulative" class="mode-btn px-2.5 py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Acumulado</button>
-            <button data-mode="rolling" class="mode-btn px-2.5 py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Acum. móvil</button>
+          <div class="flex w-full sm:w-auto rounded-lg border border-borderdark overflow-hidden">
+            <button data-mode="normal" class="mode-btn flex-1 sm:flex-none text-center px-2 sm:px-2.5 py-1.5 sm:py-1 bg-indigo-600 text-white font-medium cursor-pointer">Por período</button>
+            <button data-mode="cumulative" class="mode-btn flex-1 sm:flex-none text-center px-2 sm:px-2.5 py-1.5 sm:py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Acumulado</button>
+            <button data-mode="rolling" class="mode-btn flex-1 sm:flex-none text-center px-2 sm:px-2.5 py-1.5 sm:py-1 bg-slatebg text-slate-300 hover:bg-slate-800 cursor-pointer">Acum. móvil</button>
           </div>
-          <div id="rollingWindowWrap" class="hidden inline-flex items-center gap-1.5 bg-slatebg border border-borderdark rounded-lg px-2 py-1 text-slate-300">
+          <div id="rollingWindowWrap" class="hidden inline-flex items-center justify-between sm:justify-start gap-1.5 bg-slatebg border border-borderdark rounded-lg px-2.5 py-1 text-slate-300">
             <span>Ventana:</span>
-            <input id="rollingWindowInput" type="number" min="2" max="720" value="24" class="w-14 bg-cardbg border border-borderdark rounded px-1.5 py-0.5 text-center text-slate-100" />
-            <span id="rollingWindowUnit">h</span>
+            <div class="inline-flex items-center gap-1">
+              <input id="rollingWindowInput" type="number" min="2" max="720" value="24" class="w-14 bg-cardbg border border-borderdark rounded px-1.5 py-0.5 text-center text-slate-100" />
+              <span id="rollingWindowUnit">h</span>
+            </div>
           </div>
         </div>
       </div>
-      <div class="relative h-80 w-full">
+      <div class="relative h-64 sm:h-80 w-full">
         <canvas id="timeseriesChart"></canvas>
       </div>
     </section>
 
     <!-- Events Comparison -->
-    <section class="bg-cardbg border border-borderdark rounded-2xl p-5 space-y-5">
+    <section class="bg-cardbg border border-borderdark rounded-2xl p-3.5 sm:p-5 space-y-4 sm:space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 class="text-base font-semibold">Comparativa por Evento</h2>
-          <p class="text-xs text-slate-400">Rendimiento, velocidad y ganancia neta por evento en Lumepic, Momentia y Canon Fijo</p>
+          <h2 class="text-sm sm:text-base font-semibold">Comparativa por Evento</h2>
+          <p class="text-[11px] sm:text-xs text-slate-400">Rendimiento, velocidad y ganancia neta por evento en Lumepic, Momentia y Canon Fijo</p>
         </div>
         <button id="btnToggleCanonForm" class="text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 px-3 py-1.5 rounded-lg cursor-pointer">
           + Agregar Canon Fijo
@@ -217,14 +242,15 @@
       <!-- Paired Events Total Earnings -->
       <div id="pairedEventsSection" class="hidden space-y-2">
         <h3 class="text-xs font-semibold text-amber-300 uppercase tracking-wider">🔗 Ganancia Total de Eventos en Ambas Plataformas</h3>
-        <div id="pairedEventsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        <div id="pairedEventsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3"></div>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
         <div id="eventsChartContainer" class="lg:col-span-5 relative w-full" style="height: 280px;">
           <canvas id="eventsChart"></canvas>
         </div>
-        <div class="lg:col-span-7 overflow-x-auto">
+        <div id="eventsMobileList" class="sm:hidden space-y-2"></div>
+        <div class="hidden sm:block lg:col-span-7 overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead class="text-slate-400 border-b border-borderdark">
               <tr>
@@ -243,12 +269,13 @@
     </section>
 
     <!-- Recent Sales -->
-    <section class="bg-cardbg border border-borderdark rounded-2xl p-5">
-      <div class="flex items-center justify-between mb-4">
-        <h2 class="text-base font-semibold">Últimas Ventas Registradas</h2>
-        <span id="salesCountLabel" class="text-xs text-slate-400"></span>
+    <section class="bg-cardbg border border-borderdark rounded-2xl p-3.5 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3 sm:mb-4">
+        <h2 class="text-sm sm:text-base font-semibold">Últimas Ventas Registradas</h2>
+        <span id="salesCountLabel" class="text-[11px] sm:text-xs text-slate-400"></span>
       </div>
-      <div class="overflow-x-auto">
+      <div id="salesMobileList" class="sm:hidden space-y-2"></div>
+      <div class="hidden sm:block overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="text-slate-400 border-b border-borderdark">
             <tr>
@@ -267,11 +294,11 @@
   </main>
 
   <!-- Settings & Accounts Modal -->
-  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-cardbg border border-borderdark rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6">
-      <div class="flex items-center justify-between border-b border-borderdark pb-3">
-        <h3 class="text-lg font-semibold">Cuentas y Configuración</h3>
-        <button id="btnCloseModal" class="text-slate-400 hover:text-white text-xl leading-none cursor-pointer">&times;</button>
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-cardbg border border-borderdark rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
+      <div class="sticky top-0 z-10 bg-cardbg -mx-4 sm:-mx-6 -mt-4 sm:-mt-6 px-4 sm:px-6 py-3.5 flex items-center justify-between border-b border-borderdark">
+        <h3 class="text-base sm:text-lg font-semibold">Cuentas y Configuración</h3>
+        <button id="btnCloseModal" class="text-slate-400 hover:text-white text-2xl leading-none px-1 cursor-pointer">&times;</button>
       </div>
 
       <div id="modalStatus" class="hidden rounded-xl px-4 py-2.5 text-xs border"></div>
@@ -389,12 +416,12 @@
             <input id="cfgMomDash" type="url" class="w-full bg-slatebg border border-borderdark rounded-lg px-3 py-2 text-slate-100" />
           </div>
         </div>
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <div class="flex gap-2">
-            <button type="button" id="btnSeedDemo" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg cursor-pointer">Cargar datos demo</button>
-            <button type="button" id="btnClearDemo" class="bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 px-3 py-2 rounded-lg cursor-pointer">Limpiar datos demo</button>
+        <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 pt-2">
+          <div class="grid grid-cols-2 sm:flex gap-2">
+            <button type="button" id="btnSeedDemo" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg cursor-pointer text-center">Cargar datos demo</button>
+            <button type="button" id="btnClearDemo" class="bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 px-3 py-2 rounded-lg cursor-pointer text-center">Limpiar datos demo</button>
           </div>
-          <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2 rounded-lg cursor-pointer">Guardar Configuración</button>
+          <button type="submit" class="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2 rounded-lg cursor-pointer">Guardar Configuración</button>
         </div>
       </form>
 
