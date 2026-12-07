@@ -80,6 +80,16 @@ export class D1Client {
 					updated_at TEXT DEFAULT (datetime('now', '-3 hours'))
 				)`,
 			),
+			this.db.prepare(
+				`CREATE TABLE IF NOT EXISTS push_subscriptions (
+					id INTEGER PRIMARY KEY AUTOINCREMENT,
+					endpoint TEXT NOT NULL UNIQUE,
+					p256dh TEXT NOT NULL,
+					auth TEXT NOT NULL,
+					device_label TEXT,
+					created_at TEXT DEFAULT (datetime('now', '-3 hours'))
+				)`,
+			),
 		]);
 		schemaReady = true;
 	}

@@ -1,6 +1,7 @@
 import { handleLogin, SESSION_COOKIE_NAME, verifySession } from "./auth.ts";
 import { D1Client, type Env } from "./db.ts";
 import { autoPairEvents, loginLumepic, loginMomentia, sendTestNotification, syncAllPlatforms } from "./sync.ts";
+import { getOrCreateVapidKeys } from "./webpush.ts";
 
 function arNow(): Date {
 	return new Date(Date.now() - 3 * 3600 * 1000);
@@ -65,7 +66,22 @@ export default {
 				},
 			});
 		}
-		if (path === "/login" || path.startsWith("/static/")) {
+		if (path === "/manifest.webmanifest") {
+			const res = await env.ASSETS.fetch(request);
+			const headers = new Headers(res.headers);
+			headers.set("Content-Type", "application/manifest+json; charset=utf-8");
+			headers.set("Cache-Control", "no-cache");
+			return new Response(res.body, { status: res.status, headers });
+		}
+		if (path === "/sw.js") {
+			const res = await env.ASSETS.fetch(request);
+			const headers = new Headers(res.headers);
+			headers.set("Content-Type", "application/javascript; charset=utf-8");
+			headers.set("Service-Worker-Allowed", "/");
+			headers.set("Cache-Control", "no-cache");
+			return new Response(res.body, { status: res.status, headers });
+		}
+		if (path === "/login" || path.startsWith("/static/") || path.startsWith("/icons/")) {
 			return env.ASSETS.fetch(request);
 		}
 
@@ -299,6 +315,7 @@ export default {
 			const schedRaw = await db.kvGet("scheduler_state");
 			const cfgRaw = await db.kvGet("app_config");
 			const logs = await db.query("SELECT * FROM sync_logs ORDER BY id DESC LIMIT 20");
+			const [pushRow] = await db.query<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM push_subscriptions");
 			const cfg = {
 				auto_sync_enabled: true,
 				active_sync_interval_minutes: 20,
@@ -314,6 +331,7 @@ export default {
 				scheduler: schedRaw ? JSON.parse(schedRaw) : { mode: "active", interval_minutes: 20, next_sync_at: null },
 				sessions: { lumepic: lumeConnected, momentia: momConnected },
 				session_health: { lumepic: lumeHealth, momentia: momHealth },
+				push_subscriptions_count: Number(pushRow?.cnt || 0),
 				logs,
 			});
 		}
@@ -372,11 +390,52 @@ export default {
 			return Response.json({ ok: true, config: merged });
 		}
 
+		if (path === "/api/push/vapid-public-key" && request.method === "GET") {
+			const vapid = await getOrCreateVapidKeys(db);
+			const [pushRow] = await db.query<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM push_subscriptions");
+			return Response.json({ publicKey: vapid.publicKey, subscribed_count: Number(pushRow?.cnt || 0) });
+		}
+
+		if (path === "/api/push/subscribe" && request.method === "POST") {
+			const body = (await request.json().catch(() => ({}))) as {
+				endpoint?: string;
+				keys?: { p256dh?: string; auth?: string };
+				device_label?: string;
+			};
+			const endpoint = String(body.endpoint || "").trim();
+			const p256dh = String(body.keys?.p256dh || "").trim();
+			const auth = String(body.keys?.auth || "").trim();
+			if (!endpoint || !p256dh || !auth) {
+				return Response.json({ detail: "Suscripción push inválida." }, { status: 400 });
+			}
+			await db.execute(
+				`INSERT INTO push_subscriptions (endpoint, p256dh, auth, device_label)
+				 VALUES (?, ?, ?, ?)
+				 ON CONFLICT(endpoint) DO UPDATE SET
+				   p256dh = excluded.p256dh,
+				   auth = excluded.auth,
+				   device_label = COALESCE(excluded.device_label, push_subscriptions.device_label)`,
+				[endpoint, p256dh, auth, body.device_label ? String(body.device_label).slice(0, 80) : null],
+			);
+			const [pushRow] = await db.query<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM push_subscriptions");
+			return Response.json({ ok: true, count: Number(pushRow?.cnt || 0) });
+		}
+
+		if (path === "/api/push/unsubscribe" && request.method === "POST") {
+			const body = (await request.json().catch(() => ({}))) as { endpoint?: string };
+			const endpoint = String(body.endpoint || "").trim();
+			if (endpoint) {
+				await db.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", [endpoint]);
+			}
+			const [pushRow] = await db.query<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM push_subscriptions");
+			return Response.json({ ok: true, count: Number(pushRow?.cnt || 0) });
+		}
+
 		if (path === "/api/notifications/test" && request.method === "POST") {
 			const { sent } = await sendTestNotification(db);
 			if (sent.length === 0) {
 				return Response.json(
-					{ detail: "Configurá un canal de ntfy.sh o Telegram y guardá antes de probar." },
+					{ detail: "Activá las notificaciones de la app (PWA) en este dispositivo (o configurá ntfy/Telegram) antes de probar." },
 					{ status: 400 },
 				);
 			}

@@ -11,6 +11,10 @@ const state = {
   currency: 'ARS',
   lastSyncAt: null,
   lastSyncDurationMs: null,
+  autoSyncEnabled: true,
+  pushSubscriptionsCount: 0,
+  swRegistration: null,
+  deferredInstallPrompt: null,
   lastAlertId: 0,
   timeseriesChart: null,
   eventsChart: null,
@@ -532,8 +536,11 @@ async function loadSyncStatus() {
   document.getElementById('cfgMomDash').value = cfg.momentia_dashboard_url || '';
 
   const autoEnabled = cfg.auto_sync_enabled !== false;
+  state.autoSyncEnabled = autoEnabled;
+  state.pushSubscriptionsCount = Number(data.push_subscriptions_count || 0);
   const toggleEl = document.getElementById('toggleAutoSync');
   if (toggleEl) toggleEl.checked = autoEnabled;
+  refreshPushUi();
 
   const sched = data.scheduler;
   const pill = document.getElementById('schedulerStatusPill');
@@ -864,8 +871,249 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
   await loadAll();
 });
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+function detectDeviceLabel() {
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iPhone/iPad';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/Windows/i.test(ua)) return 'Windows';
+  if (/Mac/i.test(ua)) return 'Mac';
+  return 'Navegador';
+}
+
+function isIosNonStandalone() {
+  const ua = navigator.userAgent || '';
+  const isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  return isIos && !isStandalone;
+}
+
+async function getCurrentPushSubscription() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  try {
+    const reg = state.swRegistration || (await navigator.serviceWorker.ready);
+    state.swRegistration = reg;
+    return await reg.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+async function refreshPushUi() {
+  const badge = document.getElementById('pushStatusBadge');
+  const countEl = document.getElementById('pushDevicesCount');
+  const toggleBtn = document.getElementById('btnTogglePush');
+  const quickBtn = document.getElementById('btnPushQuick');
+  const quickIcon = document.getElementById('pushQuickIcon');
+  const autoHint = document.getElementById('pushAutoSyncHint');
+  const iosHint = document.getElementById('iosPwaHint');
+
+  if (countEl) {
+    const n = state.pushSubscriptionsCount || 0;
+    countEl.textContent = n === 0 ? 'Sin dispositivos vinculados' : `${n} dispositivo(s) vinculado(s)`;
+  }
+
+  const iosBlocked = isIosNonStandalone();
+  if (iosHint) iosHint.classList.toggle('hidden', !iosBlocked);
+
+  const supported = ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+  const perm = supported ? Notification.permission : 'unsupported';
+  const sub = supported ? await getCurrentPushSubscription() : null;
+  const active = Boolean(sub && perm === 'granted');
+
+  if (autoHint) {
+    autoHint.classList.toggle('hidden', !(active && !state.autoSyncEnabled));
+  }
+
+  if (badge && toggleBtn) {
+    if (iosBlocked) {
+      badge.textContent = 'Instalar primero (iOS)';
+      badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30';
+      toggleBtn.disabled = true;
+      toggleBtn.textContent = 'Instalá la app en iOS primero';
+      toggleBtn.className = 'bg-slate-800 text-slate-400 font-medium px-3 py-1.5 rounded-lg cursor-not-allowed';
+    } else if (!supported) {
+      badge.textContent = 'No compatible';
+      badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400';
+      toggleBtn.disabled = true;
+      toggleBtn.textContent = 'Navegador sin Push';
+      toggleBtn.className = 'bg-slate-800 text-slate-400 font-medium px-3 py-1.5 rounded-lg cursor-not-allowed';
+    } else if (perm === 'denied') {
+      badge.textContent = 'Bloqueadas por el navegador';
+      badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30';
+      toggleBtn.disabled = false;
+      toggleBtn.textContent = 'Permiso bloqueado (ver candado)';
+      toggleBtn.className = 'bg-slate-800 hover:bg-slate-700 text-rose-300 font-medium px-3 py-1.5 rounded-lg cursor-pointer';
+    } else if (active) {
+      badge.textContent = 'Activas en este dispositivo';
+      badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+      toggleBtn.disabled = false;
+      toggleBtn.textContent = 'Desactivar en este dispositivo';
+      toggleBtn.className = 'bg-rose-950/70 hover:bg-rose-900/70 text-rose-200 border border-rose-700/40 font-medium px-3 py-1.5 rounded-lg cursor-pointer';
+    } else {
+      badge.textContent = 'Desactivadas';
+      badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300';
+      toggleBtn.disabled = false;
+      toggleBtn.textContent = 'Activar en este dispositivo';
+      toggleBtn.className = 'bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-3 py-1.5 rounded-lg cursor-pointer';
+    }
+  }
+
+  if (quickBtn && quickIcon) {
+    if (active) {
+      quickIcon.textContent = '🔔';
+      quickBtn.className = 'inline-flex items-center gap-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer';
+      quickBtn.title = 'Alertas PWA activas en este dispositivo (tocá para probar o configurar)';
+    } else {
+      quickIcon.textContent = '🔕';
+      quickBtn.className = 'inline-flex items-center gap-1.5 bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-300 text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer';
+      quickBtn.title = 'Activar notificaciones de nuevas ventas en esta App';
+    }
+  }
+}
+
+async function enableWebPush() {
+  if (isIosNonStandalone()) {
+    modal.classList.remove('hidden');
+    showModalStatus('En iOS primero agregá PhSellStats a la pantalla de inicio para activar notificaciones.', 'info');
+    return;
+  }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    modal.classList.remove('hidden');
+    showModalStatus('Este navegador no soporta Web Push.', 'error');
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') {
+    await refreshPushUi();
+    showModalStatus('Permiso de notificaciones denegado. Habilitalo desde los ajustes del sitio en tu navegador.', 'error');
+    return;
+  }
+  const reg = state.swRegistration || (await navigator.serviceWorker.ready);
+  state.swRegistration = reg;
+  const { publicKey } = await apiFetch('/api/push/vapid-public-key');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicKey),
+    });
+  }
+  const json = sub.toJSON();
+  const res = await apiFetch('/api/push/subscribe', {
+    method: 'POST',
+    body: JSON.stringify({
+      endpoint: json.endpoint,
+      keys: json.keys,
+      device_label: detectDeviceLabel(),
+    }),
+  });
+  state.pushSubscriptionsCount = Number(res.count || 1);
+  await refreshPushUi();
+  showModalStatus('¡Notificaciones PWA activadas en este dispositivo!', 'success');
+}
+
+async function disableWebPush() {
+  const sub = await getCurrentPushSubscription();
+  if (sub) {
+    const endpoint = sub.endpoint;
+    await sub.unsubscribe().catch(() => {});
+    const res = await apiFetch('/api/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    });
+    state.pushSubscriptionsCount = Number(res.count || 0);
+  }
+  await refreshPushUi();
+  showModalStatus('Notificaciones desactivadas en este dispositivo.', 'info');
+}
+
+document.getElementById('btnTogglePush')?.addEventListener('click', async () => {
+  try {
+    const sub = await getCurrentPushSubscription();
+    if (sub && Notification.permission === 'granted') {
+      await disableWebPush();
+    } else {
+      await enableWebPush();
+    }
+  } catch (err) {
+    showModalStatus(err.message || 'Error al configurar notificaciones PWA.', 'error');
+  }
+});
+
+document.getElementById('btnPushQuick')?.addEventListener('click', async () => {
+  const sub = await getCurrentPushSubscription();
+  if (sub && Notification.permission === 'granted') {
+    modal.classList.remove('hidden');
+    await refreshPushUi();
+    return;
+  }
+  try {
+    await enableWebPush();
+  } catch (err) {
+    modal.classList.remove('hidden');
+    showModalStatus(err.message || 'Error al activar notificaciones PWA.', 'error');
+  }
+});
+
+document.getElementById('btnInstallPwa')?.addEventListener('click', async () => {
+  if (!state.deferredInstallPrompt) return;
+  state.deferredInstallPrompt.prompt();
+  await state.deferredInstallPrompt.userChoice.catch(() => {});
+  state.deferredInstallPrompt = null;
+  document.getElementById('btnInstallPwa')?.classList.add('hidden');
+});
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  state.deferredInstallPrompt = e;
+  document.getElementById('btnInstallPwa')?.classList.remove('hidden');
+});
+
+window.addEventListener('appinstalled', () => {
+  state.deferredInstallPrompt = null;
+  document.getElementById('btnInstallPwa')?.classList.add('hidden');
+  refreshPushUi();
+});
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').then(async (reg) => {
+    state.swRegistration = reg;
+    // Re-sync existing browser subscription cleanly with server if already granted
+    const sub = await reg.pushManager?.getSubscription().catch(() => null);
+    if (sub && Notification.permission === 'granted') {
+      const json = sub.toJSON();
+      apiFetch('/api/push/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({
+          endpoint: json.endpoint,
+          keys: json.keys,
+          device_label: detectDeviceLabel(),
+        }),
+      })
+        .then((res) => {
+          state.pushSubscriptionsCount = Number(res.count || state.pushSubscriptionsCount);
+          refreshPushUi();
+        })
+        .catch(() => {});
+    } else {
+      refreshPushUi();
+    }
+  }).catch(() => {});
+}
+
 document.getElementById('btnTestNotif')?.addEventListener('click', async () => {
-  showModalStatus('Guardando y enviando notificación de prueba...', 'info');
+  showModalStatus('Enviando notificación de prueba...', 'info');
   try {
     await apiFetch('/api/config', {
       method: 'POST',

@@ -1,4 +1,5 @@
 import { D1Client } from "./db.ts";
+import { sendWebPushToAll } from "./webpush.ts";
 
 interface StorageState {
 	cookies?: Array<{ name: string; value: string; domain?: string }>;
@@ -616,8 +617,24 @@ interface NotifConfig {
 	idle_sync_interval_minutes?: number;
 }
 
-async function dispatchPush(cfg: NotifConfig, title: string, body: string): Promise<string[]> {
+async function dispatchPush(
+	db: D1Client,
+	cfg: NotifConfig,
+	title: string,
+	body: string,
+	tag?: string,
+): Promise<string[]> {
 	const sent: string[] = [];
+
+	// 1. Native PWA Web Push (primary)
+	try {
+		const wp = await sendWebPushToAll(db, { title, body, url: "/", tag });
+		if (wp.delivered > 0) sent.push(`pwa (${wp.delivered} disp.)`);
+	} catch {
+		// Ignore Web Push failure so sync is never disrupted
+	}
+
+	// 2. Optional external channels (ntfy.sh / Telegram)
 	const topic = (cfg.ntfy_topic || "").trim();
 	if (topic) {
 		try {
@@ -653,9 +670,11 @@ export async function sendTestNotification(db: D1Client): Promise<{ sent: string
 	const cfgRaw = await db.kvGet("app_config");
 	const cfg: NotifConfig = cfgRaw ? JSON.parse(cfgRaw) : {};
 	const sent = await dispatchPush(
+		db,
 		cfg,
 		"PhSellStats: prueba de notificación",
 		"Las alertas de nuevas ventas están configuradas correctamente.",
+		"phsellstats-test",
 	);
 	return { sent };
 }
@@ -675,9 +694,11 @@ async function sendNewSaleNotifications(
 		const it = items[0];
 		const plat = it.platform === "lumepic" ? "Lumepic" : "Momentia";
 		await dispatchPush(
+			db,
 			cfg,
 			`Nueva venta en ${plat}`,
 			`${it.event_name} · ${it.items_count} foto(s) · ${fmt(it.amount)}`,
+			`phsellstats-sale-${it.external_id}`,
 		);
 		return;
 	}
@@ -689,9 +710,11 @@ async function sendNewSaleNotifications(
 	if (items.length > 3) lines.push(`• ...y ${items.length - 3} venta(s) más`);
 
 	await dispatchPush(
+		db,
 		cfg,
 		`${items.length} nuevas ventas (${totalPhotos} fotos · ${fmt(totalAmt)})`,
 		lines.join("\n"),
+		"phsellstats-sales-batch",
 	);
 }
 

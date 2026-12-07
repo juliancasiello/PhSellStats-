@@ -3,6 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0f19" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PhSellStats" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <title>PhSellStats — Control de Ventas Lumepic & Momentia</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
@@ -85,6 +93,15 @@
           <input id="toggleAutoSync" type="checkbox" class="sr-only peer" checked />
           <div class="relative w-8 h-4 bg-slate-700 rounded-full peer peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:after:translate-x-4"></div>
         </label>
+
+        <button id="btnPushQuick" type="button" class="inline-flex items-center gap-1.5 bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-300 text-xs px-2.5 py-1.5 rounded-lg transition cursor-pointer" title="Notificaciones de nuevas ventas en esta App">
+          <span id="pushQuickIcon">🔕</span>
+          <span id="pushQuickLabel" class="hidden sm:inline">Alertas</span>
+        </button>
+
+        <button id="btnInstallPwa" type="button" class="hidden inline-flex items-center gap-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs font-medium px-2.5 py-1.5 rounded-lg transition cursor-pointer" title="Instalar PhSellStats como aplicación">
+          <span>Instalar App</span>
+        </button>
 
         <button id="btnSettings" class="bg-cardbg hover:bg-slate-800 border border-borderdark text-slate-200 text-sm px-3 py-1.5 rounded-lg transition cursor-pointer">
           Cuentas y Config
@@ -311,26 +328,47 @@
         </div>
 
         <!-- Push Notifications -->
-        <div class="p-3 rounded-xl bg-slatebg border border-borderdark space-y-2.5">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold text-slate-200">Notificaciones Push (nuevas ventas)</span>
-            <button type="button" id="btnTestNotif" class="bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded-lg cursor-pointer">Probar notificación</button>
+        <div class="p-3.5 rounded-xl bg-slatebg border border-borderdark space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold text-slate-200">Notificaciones en esta App (PWA)</span>
+              <span id="pushStatusBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">Verificando...</span>
+            </div>
+            <span id="pushDevicesCount" class="text-[11px] text-slate-400"></span>
           </div>
-          <p class="text-[11px] text-slate-400">Opcional: suscribite a un canal privado en la app <strong>ntfy</strong> o usá un bot de <strong>Telegram</strong>.</p>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div>
-              <label class="block text-slate-400 mb-1">Canal ntfy.sh</label>
-              <input id="cfgNtfyTopic" type="text" placeholder="Ej: phsellstats-julian-9381" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
-            </div>
-            <div>
-              <label class="block text-slate-400 mb-1">Telegram Bot Token</label>
-              <input id="cfgTgToken" type="text" placeholder="Opcional" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
-            </div>
-            <div>
-              <label class="block text-slate-400 mb-1">Telegram Chat ID</label>
-              <input id="cfgTgChatId" type="text" placeholder="Opcional" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
-            </div>
+          <p class="text-[11px] text-slate-400">
+            Recibí avisos directos de cada nueva venta en tu celular o compu a través de la app instalada, sin usar apps externas.
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="btnTogglePush" class="bg-indigo-600 hover:bg-indigo-500 text-white font-medium px-3 py-1.5 rounded-lg cursor-pointer">Activar en este dispositivo</button>
+            <button type="button" id="btnTestNotif" class="bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 px-3 py-1.5 rounded-lg cursor-pointer">Probar notificación</button>
           </div>
+          <p id="pushAutoSyncHint" class="hidden text-[11px] text-amber-300/90">
+            Nota: Autosync está desactivado; activalo en la barra superior si querés que las alertas lleguen solas en segundo plano.
+          </p>
+          <p id="iosPwaHint" class="hidden text-[11px] text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 rounded-lg px-2.5 py-2">
+            En iPhone/iPad: tocá <strong>Compartir → Agregar a pantalla de inicio</strong> y abrí la app desde el ícono para poder activar las notificaciones.
+          </p>
+
+          <details class="pt-1 border-t border-borderdark/60">
+            <summary class="text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer select-none">
+              Canales alternativos opcionales (ntfy.sh / Telegram)
+            </summary>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2.5">
+              <div>
+                <label class="block text-slate-400 mb-1">Canal ntfy.sh</label>
+                <input id="cfgNtfyTopic" type="text" placeholder="Ej: phsellstats-julian-9381" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+              </div>
+              <div>
+                <label class="block text-slate-400 mb-1">Telegram Bot Token</label>
+                <input id="cfgTgToken" type="text" placeholder="Opcional" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+              </div>
+              <div>
+                <label class="block text-slate-400 mb-1">Telegram Chat ID</label>
+                <input id="cfgTgChatId" type="text" placeholder="Opcional" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+              </div>
+            </div>
+          </details>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
