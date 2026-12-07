@@ -507,13 +507,19 @@ async function loadSyncStatus() {
   const cfg = data.config;
   state.currency = cfg.currency || 'ARS';
 
-  document.getElementById('cfgActiveInterval').value = cfg.active_sync_interval_minutes ?? 10;
-  document.getElementById('cfgIdleInterval').value = cfg.idle_sync_interval_minutes ?? 120;
+  document.getElementById('cfgActiveInterval').value = Math.max(20, Number(cfg.active_sync_interval_minutes ?? 20));
+  document.getElementById('cfgIdleInterval').value = Math.max(20, Number(cfg.idle_sync_interval_minutes ?? 360));
   document.getElementById('cfgCurrency').value = cfg.currency;
-  document.getElementById('cfgLumeLogin').value = cfg.lumepic_login_url;
-  document.getElementById('cfgLumeDash').value = cfg.lumepic_dashboard_url;
-  document.getElementById('cfgMomLogin').value = cfg.momentia_login_url;
-  document.getElementById('cfgMomDash').value = cfg.momentia_dashboard_url;
+  const ntfyEl = document.getElementById('cfgNtfyTopic');
+  const tgTokEl = document.getElementById('cfgTgToken');
+  const tgChatEl = document.getElementById('cfgTgChatId');
+  if (ntfyEl) ntfyEl.value = cfg.ntfy_topic || '';
+  if (tgTokEl) tgTokEl.value = cfg.telegram_bot_token || '';
+  if (tgChatEl) tgChatEl.value = cfg.telegram_chat_id || '';
+  document.getElementById('cfgLumeLogin').value = cfg.lumepic_login_url || '';
+  document.getElementById('cfgLumeDash').value = cfg.lumepic_dashboard_url || '';
+  document.getElementById('cfgMomLogin').value = cfg.momentia_login_url || '';
+  document.getElementById('cfgMomDash').value = cfg.momentia_dashboard_url || '';
 
   const autoEnabled = cfg.auto_sync_enabled !== false;
   const toggleEl = document.getElementById('toggleAutoSync');
@@ -526,9 +532,12 @@ async function loadSyncStatus() {
       pill.textContent = 'Auto: Desactivado';
       pill.className = 'ml-2 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400';
     } else if (sched) {
-      const modeLabel = sched.mode === 'active' ? 'Activo (~10m)' : 'Reposo (~2h)';
+      const mins = Number(sched.interval_minutes || 20);
+      const durLabel = mins >= 60 ? `${(mins / 60).toFixed(1).replace(/\.0$/, '')}h` : `${mins}m`;
+      const modeNames = { active: 'Activo', warm: 'Tibio', cooling: 'Bajo', idle: 'Reposo', deep_idle: 'Reposo largo' };
+      const modeLabel = modeNames[sched.mode] || 'Activo';
       const nextTime = sched.next_sync_at ? fmtDate(sched.next_sync_at) : '—';
-      pill.textContent = `Auto: ${modeLabel} · Próx: ${nextTime}`;
+      pill.textContent = `Auto: ${modeLabel} (~${durLabel}) · Próx: ${nextTime}`;
       pill.className = 'ml-2 text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300';
     }
   }
@@ -807,9 +816,12 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
   await apiFetch('/api/config', {
     method: 'POST',
     body: JSON.stringify({
-      active_sync_interval_minutes: Number(document.getElementById('cfgActiveInterval').value),
-      idle_sync_interval_minutes: Number(document.getElementById('cfgIdleInterval').value),
+      active_sync_interval_minutes: Math.max(20, Number(document.getElementById('cfgActiveInterval').value || 20)),
+      idle_sync_interval_minutes: Math.max(20, Number(document.getElementById('cfgIdleInterval').value || 360)),
       currency: document.getElementById('cfgCurrency').value,
+      ntfy_topic: document.getElementById('cfgNtfyTopic')?.value?.trim() || '',
+      telegram_bot_token: document.getElementById('cfgTgToken')?.value?.trim() || '',
+      telegram_chat_id: document.getElementById('cfgTgChatId')?.value?.trim() || '',
       lumepic_login_url: document.getElementById('cfgLumeLogin').value,
       lumepic_dashboard_url: document.getElementById('cfgLumeDash').value,
       momentia_login_url: document.getElementById('cfgMomLogin').value,
@@ -818,6 +830,24 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
   });
   modal.classList.add('hidden');
   await loadAll();
+});
+
+document.getElementById('btnTestNotif')?.addEventListener('click', async () => {
+  showModalStatus('Guardando y enviando notificación de prueba...', 'info');
+  try {
+    await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        ntfy_topic: document.getElementById('cfgNtfyTopic')?.value?.trim() || '',
+        telegram_bot_token: document.getElementById('cfgTgToken')?.value?.trim() || '',
+        telegram_chat_id: document.getElementById('cfgTgChatId')?.value?.trim() || '',
+      }),
+    });
+    const res = await apiFetch('/api/notifications/test', { method: 'POST' });
+    showModalStatus(`Notificación enviada por: ${res.sent.join(', ')}`, 'success');
+  } catch (err) {
+    showModalStatus(err.message, 'error');
+  }
 });
 
 document.getElementById('btnSeedDemo').addEventListener('click', async () => {

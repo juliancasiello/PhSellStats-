@@ -164,8 +164,8 @@ async function upsertSalesBatch(
 	db: D1Client,
 	platform: string,
 	items: NormalizedSale[],
-): Promise<number> {
-	if (items.length === 0) return 0;
+): Promise<{ newCount: number; newItems: NormalizedSale[] }> {
+	if (items.length === 0) return { newCount: 0, newItems: [] };
 
 	const existingRows = await db.query<{ external_id: string }>(
 		"SELECT external_id FROM sales WHERE platform = ? AND is_demo = 0",
@@ -173,7 +173,7 @@ async function upsertSalesBatch(
 	);
 	const existingIds = new Set(existingRows.map((r) => r.external_id));
 	const newItems = items.filter((it) => !existingIds.has(it.external_id));
-	if (newItems.length === 0) return 0;
+	if (newItems.length === 0) return { newCount: 0, newItems: [] };
 
 	// 1. Batch upsert unique events
 	const uniqueEvents = new Map<string, { extId: string; name: string; date: string | null }>();
@@ -224,7 +224,7 @@ async function upsertSalesBatch(
 	);
 
 	await autoPairEvents(db);
-	return newItems.length;
+	return { newCount: newItems.length, newItems };
 }
 
 async function logSync(
@@ -413,11 +413,11 @@ async function syncMomentia(db: D1Client, allowRelogin = true): Promise<Record<s
 			raw: o,
 		}));
 
-	const newCount = await upsertSalesBatch(db, "momentia", normalized);
+	const { newCount, newItems } = await upsertSalesBatch(db, "momentia", normalized);
 	await db.kvSet("session_status:momentia", "valid");
 	const msg = `Sincronizadas ${normalized.length} ventas (${newCount} nuevas).`;
 	await logSync(db, "momentia", "success", newCount, msg, Date.now() - t0);
-	return { platform: "momentia", status: "success", total_fetched: normalized.length, new_sales: newCount };
+	return { platform: "momentia", status: "success", total_fetched: normalized.length, new_sales: newCount, new_items: newItems };
 }
 
 async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<string, unknown>> {
@@ -585,14 +585,104 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 		}
 	}
 
-	const newCount = normalized.length > 0 ? await upsertSalesBatch(db, "lumepic", normalized) : 0;
+	const { newCount, newItems } = normalized.length > 0
+		? await upsertSalesBatch(db, "lumepic", normalized)
+		: { newCount: 0, newItems: [] as NormalizedSale[] };
 	if (!backfillDone && newSummaries.length <= 35) {
 		await db.kvSet("lumepic_backfill_done", "1");
 	}
 	await db.kvSet("session_status:lumepic", "valid");
 	const msg = `Revisadas ${approvedSummaries.length} ventas aprobadas (${newCount} nuevas).`;
 	await logSync(db, "lumepic", "success", newCount, msg, Date.now() - t0);
-	return { platform: "lumepic", status: "success", total_fetched: approvedSummaries.length, total_remote: totalRemote, new_sales: newCount };
+	return { platform: "lumepic", status: "success", total_fetched: approvedSummaries.length, total_remote: totalRemote, new_sales: newCount, new_items: newItems };
+}
+
+interface NotifConfig {
+	ntfy_topic?: string;
+	telegram_bot_token?: string;
+	telegram_chat_id?: string;
+	currency?: string;
+	active_sync_interval_minutes?: number;
+	idle_sync_interval_minutes?: number;
+}
+
+async function dispatchPush(cfg: NotifConfig, title: string, body: string): Promise<string[]> {
+	const sent: string[] = [];
+	const topic = (cfg.ntfy_topic || "").trim();
+	if (topic) {
+		try {
+			const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+				method: "POST",
+				headers: { Title: title, Tags: "camera,moneybag" },
+				body,
+			});
+			if (res.ok) sent.push("ntfy");
+		} catch {
+			// Ignore notification failure so sync is never disrupted
+		}
+	}
+
+	const tgToken = (cfg.telegram_bot_token || "").trim();
+	const tgChat = (cfg.telegram_chat_id || "").trim();
+	if (tgToken && tgChat) {
+		try {
+			const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(tgToken)}/sendMessage`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ chat_id: tgChat, text: `${title}\n${body}` }),
+			});
+			if (res.ok) sent.push("telegram");
+		} catch {
+			// Ignore notification failure
+		}
+	}
+	return sent;
+}
+
+export async function sendTestNotification(db: D1Client): Promise<{ sent: string[] }> {
+	const cfgRaw = await db.kvGet("app_config");
+	const cfg: NotifConfig = cfgRaw ? JSON.parse(cfgRaw) : {};
+	const sent = await dispatchPush(
+		cfg,
+		"PhSellStats: prueba de notificación",
+		"Las alertas de nuevas ventas están configuradas correctamente.",
+	);
+	return { sent };
+}
+
+async function sendNewSaleNotifications(
+	db: D1Client,
+	cfg: NotifConfig,
+	items: Array<NormalizedSale & { platform: string }>,
+): Promise<void> {
+	if (items.length === 0) return;
+	const cur = cfg.currency || "ARS";
+	const fmt = (n: number) => `$${Math.round(n).toLocaleString("es-AR")} ${cur}`;
+	const totalPhotos = items.reduce((s, it) => s + it.items_count, 0);
+	const totalAmt = items.reduce((s, it) => s + it.amount, 0);
+
+	if (items.length === 1) {
+		const it = items[0];
+		const plat = it.platform === "lumepic" ? "Lumepic" : "Momentia";
+		await dispatchPush(
+			cfg,
+			`Nueva venta en ${plat}`,
+			`${it.event_name} · ${it.items_count} foto(s) · ${fmt(it.amount)}`,
+		);
+		return;
+	}
+
+	const lines = items.slice(0, 3).map((it) => {
+		const plat = it.platform === "lumepic" ? "Lumepic" : "Momentia";
+		return `• ${plat}: ${it.event_name} (${it.items_count} f. · ${fmt(it.amount)})`;
+	});
+	if (items.length > 3) lines.push(`• ...y ${items.length - 3} venta(s) más`);
+
+	await dispatchPush(
+		cfg,
+		`${items.length} nuevas ventas (${totalPhotos} fotos · ${fmt(totalAmt)})`,
+		lines.join("\n"),
+	);
 }
 
 export async function syncAllPlatforms(db: D1Client, target?: string | null): Promise<Array<Record<string, unknown>>> {
@@ -605,16 +695,68 @@ export async function syncAllPlatforms(db: D1Client, target?: string | null): Pr
 	}
 	const results = await Promise.all(tasks);
 
-	const anyNew = results.some((r) => Number(r.new_sales || 0) > 0);
-	const cutoff = toArgentinaIso(new Date(Date.now() - 3 * 3600 * 1000).toISOString());
-	const recent = await db.query<{ c: number }>(
-		"SELECT COUNT(*) AS c FROM sales WHERE is_demo = 0 AND sold_at >= ?",
-		[cutoff],
-	);
-	const isActive = anyNew || (recent[0]?.c ?? 0) > 0;
-	const delayMin = isActive ? 10 : 120;
+	const cfgRaw = await db.kvGet("app_config");
+	const cfg: NotifConfig = cfgRaw ? JSON.parse(cfgRaw) : {};
+
+	const allNewItems: Array<NormalizedSale & { platform: string }> = [];
+	for (const r of results) {
+		const plat = String(r.platform || "");
+		const items = Array.isArray(r.new_items) ? (r.new_items as NormalizedSale[]) : [];
+		for (const it of items) {
+			allNewItems.push({ ...it, platform: plat });
+		}
+		delete r.new_items;
+	}
+
+	const anyNew = allNewItems.length > 0;
+	if (anyNew) {
+		await sendNewSaleNotifications(db, cfg, allNewItems);
+	}
+
+	// Progressive exponential backoff: floor 20 min, scaling up to maxMin (default 360 min = 6h)
+	const minMin = Math.max(Number(cfg.active_sync_interval_minutes || 20), 20);
+	const maxMin = Math.max(Number(cfg.idle_sync_interval_minutes || 360), minMin);
+
+	let hoursSinceLast = 0;
+	if (!anyNew) {
+		const [lastRow] = await db.query<{ last_sold: string | null }>(
+			"SELECT MAX(sold_at) AS last_sold FROM sales WHERE is_demo = 0 AND platform IN ('lumepic', 'momentia') AND status IN ('completed', 'approved', 'paid')",
+		);
+		if (lastRow?.last_sold) {
+			const lastMs = new Date(`${lastRow.last_sold}-03:00`).getTime();
+			hoursSinceLast = Number.isFinite(lastMs) ? Math.max(0, (Date.now() - lastMs) / 3600_000) : 999;
+		} else {
+			hoursSinceLast = 999;
+		}
+	}
+
+	let mode = "active";
+	let baseMin = minMin;
+	if (hoursSinceLast >= 48) {
+		mode = "deep_idle";
+		baseMin = maxMin;
+	} else if (hoursSinceLast >= 18) {
+		mode = "idle";
+		baseMin = Math.min(Math.round(minMin * 9), maxMin);
+	} else if (hoursSinceLast >= 6) {
+		mode = "cooling";
+		baseMin = Math.min(Math.round(minMin * 4.5), maxMin);
+	} else if (hoursSinceLast >= 2) {
+		mode = "warm";
+		baseMin = Math.min(Math.round(minMin * 2.25), maxMin);
+	}
+
+	// Night slowdown between 01:00 and 07:59 Argentina time when no recent sales
+	const arHour = new Date(Date.now() - 3 * 3600_000).getUTCHours();
+	if (!anyNew && hoursSinceLast >= 2 && arHour >= 1 && arHour < 8) {
+		baseMin = Math.max(baseMin, Math.min(180, maxMin));
+	}
+
+	// ±10% human-like jitter while strictly respecting the 20m floor
+	const jittered = Math.round(baseMin * (0.9 + Math.random() * 0.2));
+	const delayMin = Math.min(Math.max(jittered, minMin), maxMin);
 	const nextSync = toArgentinaIso(new Date(Date.now() + delayMin * 60_000).toISOString());
-	await db.kvSet("scheduler_state", JSON.stringify({ mode: isActive ? "active" : "idle", interval_minutes: delayMin, next_sync_at: nextSync }));
+	await db.kvSet("scheduler_state", JSON.stringify({ mode, interval_minutes: delayMin, next_sync_at: nextSync }));
 
 	return results;
 }

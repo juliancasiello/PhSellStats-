@@ -296,18 +296,44 @@
       <form id="configForm" class="space-y-3 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-slate-400 mb-1">Revisión con ventas recientes (min)</label>
-            <input id="cfgActiveInterval" type="number" min="1" max="1440" class="w-full bg-slatebg border border-borderdark rounded-lg px-3 py-2 text-slate-100" />
+            <label class="block text-slate-400 mb-1">Intervalo mínimo con ventas (min, mín. 20)</label>
+            <input id="cfgActiveInterval" type="number" min="20" max="1440" class="w-full bg-slatebg border border-borderdark rounded-lg px-3 py-2 text-slate-100" />
           </div>
           <div>
-            <label class="block text-slate-400 mb-1">Revisión sin ventas recientes (min)</label>
-            <input id="cfgIdleInterval" type="number" min="5" max="1440" class="w-full bg-slatebg border border-borderdark rounded-lg px-3 py-2 text-slate-100" />
+            <label class="block text-slate-400 mb-1">Intervalo máximo sin ventas (min, ej. 360 = 6h)</label>
+            <input id="cfgIdleInterval" type="number" min="20" max="1440" class="w-full bg-slatebg border border-borderdark rounded-lg px-3 py-2 text-slate-100" />
           </div>
           <div>
             <label class="block text-slate-400 mb-1">Moneda</label>
             <input id="cfgCurrency" type="text" class="w-full bg-slatebg border border-borderdark rounded-lg px-3 py-2 text-slate-100" />
           </div>
           <div></div>
+        </div>
+
+        <!-- Push Notifications -->
+        <div class="p-3 rounded-xl bg-slatebg border border-borderdark space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-slate-200">Notificaciones Push (nuevas ventas)</span>
+            <button type="button" id="btnTestNotif" class="bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 px-2.5 py-1 rounded-lg cursor-pointer">Probar notificación</button>
+          </div>
+          <p class="text-[11px] text-slate-400">Opcional: suscribite a un canal privado en la app <strong>ntfy</strong> o usá un bot de <strong>Telegram</strong>.</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block text-slate-400 mb-1">Canal ntfy.sh</label>
+              <input id="cfgNtfyTopic" type="text" placeholder="Ej: phsellstats-julian-9381" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Telegram Bot Token</label>
+              <input id="cfgTgToken" type="text" placeholder="Opcional" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Telegram Chat ID</label>
+              <input id="cfgTgChatId" type="text" placeholder="Opcional" class="w-full bg-cardbg border border-borderdark rounded-lg px-2.5 py-1.5 text-slate-100" />
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-slate-400 mb-1">URL Login Lumepic</label>
             <input id="cfgLumeLogin" type="url" class="w-full bg-slatebg border border-borderdark rounded-lg px-3 py-2 text-slate-100" />

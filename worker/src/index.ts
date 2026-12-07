@@ -1,6 +1,6 @@
 import { handleLogin, SESSION_COOKIE_NAME, verifySession } from "./auth.ts";
 import { D1Client, type Env } from "./db.ts";
-import { autoPairEvents, loginLumepic, loginMomentia, syncAllPlatforms } from "./sync.ts";
+import { autoPairEvents, loginLumepic, loginMomentia, sendTestNotification, syncAllPlatforms } from "./sync.ts";
 
 function arNow(): Date {
 	return new Date(Date.now() - 3 * 3600 * 1000);
@@ -301,14 +301,17 @@ export default {
 			const logs = await db.query("SELECT * FROM sync_logs ORDER BY id DESC LIMIT 12");
 			const cfg = {
 				auto_sync_enabled: true,
-				active_sync_interval_minutes: 10,
-				idle_sync_interval_minutes: 120,
+				active_sync_interval_minutes: 20,
+				idle_sync_interval_minutes: 360,
 				currency: "ARS",
+				ntfy_topic: "",
+				telegram_bot_token: "",
+				telegram_chat_id: "",
 				...(cfgRaw ? JSON.parse(cfgRaw) : {}),
 			};
 			return Response.json({
 				config: cfg,
-				scheduler: schedRaw ? JSON.parse(schedRaw) : { mode: "active", interval_minutes: 10, next_sync_at: null },
+				scheduler: schedRaw ? JSON.parse(schedRaw) : { mode: "active", interval_minutes: 20, next_sync_at: null },
 				sessions: { lumepic: lumeConnected, momentia: momConnected },
 				session_health: { lumepic: lumeHealth, momentia: momHealth },
 				logs,
@@ -367,6 +370,17 @@ export default {
 			const merged = { ...(prevRaw ? JSON.parse(prevRaw) : {}), ...(body as Record<string, unknown>) };
 			await db.kvSet("app_config", JSON.stringify(merged));
 			return Response.json({ ok: true, config: merged });
+		}
+
+		if (path === "/api/notifications/test" && request.method === "POST") {
+			const { sent } = await sendTestNotification(db);
+			if (sent.length === 0) {
+				return Response.json(
+					{ detail: "Configurá un canal de ntfy.sh o Telegram y guardá antes de probar." },
+					{ status: 400 },
+				);
+			}
+			return Response.json({ ok: true, sent });
 		}
 
 		if (path === "/api/admin/import-dump" && request.method === "POST") {
