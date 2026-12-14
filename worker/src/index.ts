@@ -112,30 +112,34 @@ export default {
 
 		if (path === "/api/summary") {
 			const { where, args } = buildSalesFilter(url.searchParams);
+			const opExpr = "CASE WHEN instr(external_id, '::') > 0 THEN substr(external_id, 1, instr(external_id, '::') - 1) ELSE external_id END";
 			const [tot] = await db.query<Record<string, number>>(
-				`SELECT COUNT(*) AS total_sales, COALESCE(SUM(amount), 0) AS total_revenue, COALESCE(SUM(items_count), 0) AS total_items, COALESCE(AVG(amount), 0) AS avg_ticket FROM sales WHERE ${where}`,
+				`SELECT COUNT(DISTINCT ${opExpr}) AS total_sales, COALESCE(SUM(amount), 0) AS total_revenue, COALESCE(SUM(items_count), 0) AS total_items FROM sales WHERE ${where}`,
 				args,
 			);
 			const byPlatform = await db.query<Record<string, unknown>>(
-				`SELECT platform, COUNT(*) AS sales_count, COALESCE(SUM(amount), 0) AS revenue, COALESCE(SUM(items_count), 0) AS items_count FROM sales WHERE ${where} GROUP BY platform`,
+				`SELECT platform, COUNT(DISTINCT ${opExpr}) AS sales_count, COALESCE(SUM(amount), 0) AS revenue, COALESCE(SUM(items_count), 0) AS items_count FROM sales WHERE ${where} GROUP BY platform`,
 				args,
 			);
 			const c24 = new Date(arNow().getTime() - 24 * 3600_000).toISOString().slice(0, 19);
 			const c1 = new Date(arNow().getTime() - 3600_000).toISOString().slice(0, 19);
 			const velFilter = buildSalesFilter(new URLSearchParams({ platform: url.searchParams.get("platform") || "all", event_name: url.searchParams.get("event_name") || "all", days: "0" }));
 			const [v24] = await db.query<{ cnt: number; rev: number }>(
-				`SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS rev FROM sales WHERE ${velFilter.where} AND sold_at >= ?`,
+				`SELECT COUNT(DISTINCT ${opExpr}) AS cnt, COALESCE(SUM(amount), 0) AS rev FROM sales WHERE ${velFilter.where} AND sold_at >= ?`,
 				[...velFilter.args, c24],
 			);
 			const [v1] = await db.query<{ cnt: number }>(
-				`SELECT COUNT(*) AS cnt FROM sales WHERE ${velFilter.where} AND sold_at >= ?`,
+				`SELECT COUNT(DISTINCT ${opExpr}) AS cnt FROM sales WHERE ${velFilter.where} AND sold_at >= ?`,
 				[...velFilter.args, c1],
 			);
+			const totalSalesCount = Number(tot?.total_sales || 0);
+			const totalRev = Number(tot?.total_revenue || 0);
+			const avgTicket = totalSalesCount > 0 ? totalRev / totalSalesCount : 0;
 			return Response.json({
-				total_sales: Number(tot?.total_sales || 0),
-				total_revenue: Math.round(Number(tot?.total_revenue || 0) * 100) / 100,
+				total_sales: totalSalesCount,
+				total_revenue: Math.round(totalRev * 100) / 100,
 				total_items: Number(tot?.total_items || 0),
-				avg_ticket: Math.round(Number(tot?.avg_ticket || 0) * 100) / 100,
+				avg_ticket: Math.round(avgTicket * 100) / 100,
 				velocity_24h_per_hour: Math.round((Number(v24?.cnt || 0) / 24) * 100) / 100,
 				sales_last_24h: Number(v24?.cnt || 0),
 				revenue_last_24h: Math.round(Number(v24?.rev || 0) * 100) / 100,

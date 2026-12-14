@@ -158,6 +158,7 @@ interface NormalizedSale {
 	sold_at: string;
 	amount: number;
 	items_count: number;
+	buyer_name?: string | null;
 	raw: unknown;
 }
 
@@ -173,7 +174,10 @@ async function upsertSalesBatch(
 		[platform],
 	);
 	const existingIds = new Set(existingRows.map((r) => r.external_id));
-	const newItems = items.filter((it) => !existingIds.has(it.external_id));
+	const existingBaseIds = new Set(existingRows.map((r) => r.external_id.split("::")[0]));
+	const newItems = items.filter(
+		(it) => !existingIds.has(it.external_id) && !existingBaseIds.has(it.external_id.split("::")[0]),
+	);
 	if (newItems.length === 0) return { newCount: 0, newItems: [] };
 
 	// 1. Batch upsert unique events
@@ -208,8 +212,8 @@ async function upsertSalesBatch(
 	// 3. Batch insert all new sales
 	await db.rawBatch(
 		newItems.map((it) => ({
-			sql: `INSERT INTO sales (platform, external_id, event_id, event_name, sold_at, amount, items_count, status, is_demo, raw_json)
-				  VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', 0, ?)
+			sql: `INSERT INTO sales (platform, external_id, event_id, event_name, sold_at, amount, items_count, buyer_name, status, is_demo, raw_json)
+				  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', 0, ?)
 				  ON CONFLICT(platform, external_id) DO NOTHING`,
 			params: [
 				platform,
@@ -219,6 +223,7 @@ async function upsertSalesBatch(
 				it.sold_at,
 				it.amount,
 				it.items_count,
+				it.buyer_name ?? null,
 				JSON.stringify(it.raw),
 			],
 		})),
@@ -374,18 +379,18 @@ async function syncMomentia(db: D1Client, allowRelogin = true): Promise<Record<s
 	};
 	const allOrders = [...(firstData.orders || [])];
 
-	// Incremental or backfill pagination
+	// Incremental or backfill pagination (strip ::event_id suffix when counting unique checkouts)
 	const localRows = await db.query<{ external_id: string }>(
 		"SELECT external_id FROM sales WHERE platform = 'momentia' AND is_demo = 0",
 	);
-	const existingIds = new Set(localRows.map((r) => r.external_id));
+	const existingOrderIds = new Set(localRows.map((r) => r.external_id.split("::")[0]));
 	const totalRemote = Number(firstData.total || 0);
-	const backfillDone = Boolean(await db.kvGet("momentia_backfill_done")) || existingIds.size >= 50;
-	const isBackfill = !backfillDone && existingIds.size < totalRemote;
-	const missingCount = Math.max(0, totalRemote - existingIds.size);
+	const backfillDone = Boolean(await db.kvGet("momentia_backfill_done")) || existingOrderIds.size >= 50;
+	const isBackfill = !backfillDone && existingOrderIds.size < totalRemote;
+	const missingCount = Math.max(0, totalRemote - existingOrderIds.size);
 	let hasMore = Boolean(firstData.has_more);
 	const firstIds = allOrders.map((o) => String(o.order_id || "")).filter(Boolean);
-	let foundNewCount = firstIds.filter((id) => !existingIds.has(id)).length;
+	let foundNewCount = firstIds.filter((id) => !existingOrderIds.has(id)).length;
 	const allKnownFirst = firstIds.length > 0 && foundNewCount === 0;
 
 	// Only paginate beyond page 1 for true initial backfill, or incremental runs where page 1 didn't capture all new orders
@@ -402,31 +407,135 @@ async function syncMomentia(db: D1Client, allowRelogin = true): Promise<Record<s
 			hasMore = Boolean(pData.has_more);
 			if (!hasMore) break;
 			const pIds = pOrders.map((o) => String(o.order_id || "")).filter(Boolean);
-			const pNewCount = pIds.filter((id) => !existingIds.has(id)).length;
+			const pNewCount = pIds.filter((id) => !existingOrderIds.has(id)).length;
 			foundNewCount += pNewCount;
 			if (!isBackfill && (pNewCount === 0 || (missingCount > 0 && foundNewCount >= missingCount))) break;
 		}
 	}
 
-	const normalized: NormalizedSale[] = allOrders
-		.filter((o) => o.order_id)
-		.map((o) => ({
-			external_id: String(o.order_id),
-			event_external_id: String(o.event_id || o.event_name || "momentia"),
+	// Only normalize & fetch details for genuinely new orders (splitting multi-event checkouts via /sales/<order_id>)
+	const newOrders = allOrders.filter((o) => o.order_id && !existingOrderIds.has(String(o.order_id)));
+	const multiPhotoNewOrders = newOrders.filter(
+		(o) => Math.max(Number(o.my_photos ?? o.order_total_photos ?? 1), 1) > 1,
+	);
+	const detailByOrderId = new Map<string, Record<string, unknown>>();
+	const toFetchDetails = multiPhotoNewOrders.slice(0, 25);
+	for (let i = 0; i < toFetchDetails.length; i += 8) {
+		const chunk = toFetchDetails.slice(i, i + 8);
+		const fetched = await Promise.all(
+			chunk.map(async (o) => {
+				const oid = String(o.order_id);
+				try {
+					const dr = await fetch(`https://moment-ia.shop/api/photographer/sales/${oid}`, { headers });
+					if (!dr.ok) return { oid, detail: null };
+					return { oid, detail: (await dr.json()) as Record<string, unknown> };
+				} catch {
+					return { oid, detail: null };
+				}
+			}),
+		);
+		for (const { oid, detail } of fetched) {
+			if (detail) detailByOrderId.set(oid, detail);
+		}
+	}
+
+	const normalized: NormalizedSale[] = [];
+	for (const o of newOrders) {
+		const orderId = String(o.order_id);
+		const detail = detailByOrderId.get(orderId);
+		const buyerEmail = detail?.buyer_email_masked ? String(detail.buyer_email_masked) : null;
+		const orderEarnings = Number(detail?.my_earnings ?? o.my_earnings ?? o.my_revenue ?? o.order_total_amount ?? 0);
+		const soldAt = toArgentinaIso(String(o.completed_at || detail?.completed_at || ""));
+
+		const eventDateMap = new Map<string, string | null>();
+		if (Array.isArray(detail?.events)) {
+			for (const ev of detail.events as Array<Record<string, unknown>>) {
+				const eid = String(ev.id || ev.name || "");
+				if (eid && ev.event_date) {
+					eventDateMap.set(eid, String(ev.event_date).slice(0, 10));
+				}
+			}
+		}
+
+		const photos = Array.isArray(detail?.photos) ? (detail.photos as Array<Record<string, unknown>>) : [];
+		if (photos.length > 1) {
+			const groups = new Map<string, { eventExt: string; eventName: string; count: number; earnings: number }>();
+			for (const p of photos) {
+				const eventName = String(p.event_name || o.event_name || "Momentia Evento").trim();
+				const eventExt = String(p.event_id || eventName || "momentia");
+				const existing = groups.get(eventExt);
+				const pEarnings = Number(p.earnings ?? 0);
+				if (existing) {
+					existing.count += 1;
+					existing.earnings += pEarnings;
+				} else {
+					groups.set(eventExt, { eventExt, eventName, count: 1, earnings: pEarnings });
+				}
+			}
+
+			if (groups.size > 1) {
+				const groupList = Array.from(groups.values());
+				const rawSum = groupList.reduce((acc, g) => acc + g.earnings, 0);
+				const totalCount = groupList.reduce((acc, g) => acc + g.count, 0) || 1;
+				const targetTotal = Math.round(orderEarnings * 100) / 100;
+				let assigned = 0;
+
+				groupList.forEach((g, idx) => {
+					let amt: number;
+					if (idx === groupList.length - 1) {
+						amt = Math.round((targetTotal - assigned) * 100) / 100;
+					} else if (rawSum > 0) {
+						amt = Math.round(((g.earnings / rawSum) * targetTotal) * 100) / 100;
+					} else {
+						amt = Math.round(((g.count / totalCount) * targetTotal) * 100) / 100;
+					}
+					assigned += amt;
+
+					normalized.push({
+						external_id: `${orderId}::${g.eventExt}`,
+						event_external_id: g.eventExt,
+						event_name: g.eventName,
+						event_date: eventDateMap.get(g.eventExt) ?? null,
+						sold_at: soldAt,
+						amount: Math.max(amt, 0),
+						items_count: Math.max(g.count, 1),
+						buyer_name: buyerEmail,
+						raw: {
+							...o,
+							detail_split: {
+								event_id: g.eventExt,
+								event_name: g.eventName,
+								photos_count: g.count,
+								earnings: Math.max(amt, 0),
+								events_count: groupList.length,
+							},
+						},
+					});
+				});
+				continue;
+			}
+		}
+
+		const fallbackExt = String(o.event_id || o.event_name || "momentia");
+		normalized.push({
+			external_id: orderId,
+			event_external_id: fallbackExt,
 			event_name: String(o.event_name || "Momentia Evento").trim(),
-			event_date: null,
-			sold_at: toArgentinaIso(String(o.completed_at || "")),
-			amount: Number(o.my_earnings ?? o.my_revenue ?? o.order_total_amount ?? 0),
+			event_date: eventDateMap.get(fallbackExt) ?? null,
+			sold_at: soldAt,
+			amount: orderEarnings,
 			items_count: Math.max(Number(o.my_photos ?? o.order_total_photos ?? 1), 1),
+			buyer_name: buyerEmail,
 			raw: o,
-		}));
+		});
+	}
 
 	const { newCount, newItems } = await upsertSalesBatch(db, "momentia", normalized);
 	if (!backfillDone) {
 		await db.kvSet("momentia_backfill_done", "1");
 	}
 	await db.kvSet("session_status:momentia", "valid");
-	const msg = `Sincronizadas ${normalized.length} ventas (${newCount} nuevas).`;
+	const msg = `Sincronizadas ${allOrders.length} ventas (${newCount} nuevas).`;
 	await logSync(db, "momentia", "success", newCount, msg, Date.now() - t0);
 	return { platform: "momentia", status: "success", total_fetched: normalized.length, new_sales: newCount, new_items: newItems };
 }
@@ -502,7 +611,7 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 	const existingRows = await db.query<{ external_id: string }>(
 		"SELECT external_id FROM sales WHERE platform = 'lumepic' AND is_demo = 0",
 	);
-	const existingIds = new Set(existingRows.map((r) => r.external_id));
+	const existingOrderIds = new Set(existingRows.map((r) => r.external_id.split("::")[0]));
 	const backfillDone = Boolean(await db.kvGet("lumepic_backfill_done"));
 
 	// Paginate older Lumepic pages only when initial backfill is not yet complete
@@ -519,7 +628,7 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 	const approvedSummaries = allSummaries.filter(
 		(s) => s.id && APPROVED_STATUSES.has(String(s.status || "").toLowerCase()),
 	);
-	const newSummaries = approvedSummaries.filter((s) => !existingIds.has(String(s.id)));
+	const newSummaries = approvedSummaries.filter((s) => !existingOrderIds.has(String(s.id)));
 	const normalized: NormalizedSale[] = [];
 
 	// Fetch details (/api/sales/<id>) in parallel batches of 8 ONLY for genuinely new approved sales
@@ -547,20 +656,30 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 			const myLineIds = new Set<string>();
 			let myGross = 0;
 			let itemsCount = 0;
-			let eventName = "Lumepic Venta";
-			let eventExt = "lumepic_general";
-			let eventDate: string | null = null;
+			const albumGroups = new Map<string, { eventExt: string; eventName: string; eventDate: string | null; gross: number; itemsCount: number }>();
 
 			for (const li of lineItems) {
 				if (li.id) myLineIds.add(String(li.id));
-				myGross += Number(li.totalPrice ?? li.subtotalPrice ?? 0);
+				const liGross = Number(li.totalPrice ?? li.subtotalPrice ?? 0);
+				myGross += liGross;
 				const meta = (li.metadata as Record<string, unknown>) || {};
-				itemsCount += Math.max(Number(meta.quantityInPackage ?? li.quantity ?? 1), 1);
+				const liCount = Math.max(Number(meta.quantityInPackage ?? li.quantity ?? 1), 1);
+				itemsCount += liCount;
+
 				const album = (li.album as Record<string, unknown>) || {};
-				if (album.description || album.name || album.title) {
-					eventName = String(album.description || album.name || album.title).trim();
-					eventExt = String(album.id || eventName);
-					if (album.takenDate) eventDate = toArgentinaIso(String(album.takenDate)).slice(0, 10);
+				const evName = (album.description || album.name || album.title)
+					? String(album.description || album.name || album.title).trim()
+					: "Lumepic Venta";
+				const evExt = (album.id || evName) ? String(album.id || evName) : "lumepic_general";
+				const evDate = album.takenDate ? toArgentinaIso(String(album.takenDate)).slice(0, 10) : null;
+
+				const grp = albumGroups.get(evExt);
+				if (grp) {
+					grp.gross += liGross;
+					grp.itemsCount += liCount;
+					if (!grp.eventDate && evDate) grp.eventDate = evDate;
+				} else {
+					albumGroups.set(evExt, { eventExt: evExt, eventName: evName, eventDate: evDate, gross: liGross, itemsCount: liCount });
 				}
 			}
 
@@ -583,16 +702,59 @@ async function syncLumepic(db: D1Client, allowRelogin = true): Promise<Record<st
 				netAmount = Math.max(myGross - feesArs, 0);
 			}
 
-			normalized.push({
-				external_id: String(summary.id),
-				event_external_id: eventExt,
-				event_name: eventName,
-				event_date: eventDate,
-				sold_at: toArgentinaIso(String(summary.createdAt || item.createdAt || "")),
-				amount: Math.round(netAmount * 100) / 100,
-				items_count: Math.max(itemsCount, 1),
-				raw: item,
-			});
+			const soldAt = toArgentinaIso(String(summary.createdAt || item.createdAt || ""));
+			const roundedNet = Math.round(netAmount * 100) / 100;
+			const groupList = Array.from(albumGroups.values());
+
+			if (groupList.length > 1) {
+				const totalGross = groupList.reduce((acc, g) => acc + g.gross, 0);
+				const totalCount = groupList.reduce((acc, g) => acc + g.itemsCount, 0) || 1;
+				let assigned = 0;
+
+				groupList.forEach((g, idx) => {
+					let amt: number;
+					if (idx === groupList.length - 1) {
+						amt = Math.round((roundedNet - assigned) * 100) / 100;
+					} else if (totalGross > 0) {
+						amt = Math.round(((g.gross / totalGross) * roundedNet) * 100) / 100;
+					} else {
+						amt = Math.round(((g.itemsCount / totalCount) * roundedNet) * 100) / 100;
+					}
+					assigned += amt;
+
+					normalized.push({
+						external_id: `${summary.id}::${g.eventExt}`,
+						event_external_id: g.eventExt,
+						event_name: g.eventName,
+						event_date: g.eventDate,
+						sold_at: soldAt,
+						amount: Math.max(amt, 0),
+						items_count: Math.max(g.itemsCount, 1),
+						raw: {
+							...item,
+							detail_split: {
+								event_id: g.eventExt,
+								event_name: g.eventName,
+								photos_count: g.itemsCount,
+								earnings: Math.max(amt, 0),
+								events_count: groupList.length,
+							},
+						},
+					});
+				});
+			} else {
+				const single = groupList[0];
+				normalized.push({
+					external_id: String(summary.id),
+					event_external_id: single?.eventExt || "lumepic_general",
+					event_name: single?.eventName || "Lumepic Venta",
+					event_date: single?.eventDate || null,
+					sold_at: soldAt,
+					amount: roundedNet,
+					items_count: Math.max(itemsCount, 1),
+					raw: item,
+				});
+			}
 		}
 	}
 
